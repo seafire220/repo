@@ -27,6 +27,13 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 INSTALLER = os.path.join(REPO, "device", "updater", "companion-update.py")
 
 
+def load_installer():
+    spec = importlib.util.spec_from_file_location("installer", INSTALLER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_release_tool():
     spec = importlib.util.spec_from_file_location("release_tool", os.path.join(REPO, "device", "release.py"))
     module = importlib.util.module_from_spec(spec)
@@ -54,13 +61,24 @@ class Workshop:
         with open(self.stage, "wb") as f:
             f.write(b"\x7fELF fake stage for tests")
 
-    def make(self, version, notes="Fixes things.", out=None, models=None):
-        out = out or os.path.join(self.folder, "dist-" + version)
+    def make(self, version, notes="Fixes things.", out=None, models=None, kind="pi"):
+        out = out or os.path.join(self.folder, "dist-%s-%s" % (kind, version))
         return self.tool.build(version, self.stage, self.private, out, notes=notes, any_arch=True, public_key=self.public,
-                               models=models)
+                               models=models, kind=kind)
 
 
-def fake_app(folder, version, public_key, url=""):
+TV_ADDRESS = "https://github.com/seafire220/update-repo-tv/releases/latest/download/latest.json"
+
+
+def payload_of(bundle):
+    """An update's payload: {name: bytes}."""
+    with tarfile.open(bundle) as t:
+        data = t.extractfile("payload.tar.gz").read()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as payload:
+        return {m.name: payload.extractfile(m).read() for m in payload.getmembers() if m.isfile()}
+
+
+def fake_app(folder, version, public_key, url="", product=None):
     """Software installed the way an image built before updates had it: core, bin and share as folders."""
     app = os.path.join(folder, "opt")
     os.makedirs(os.path.join(app, "core", "companion"))
@@ -75,7 +93,7 @@ def fake_app(folder, version, public_key, url=""):
     with open(public_key, "rb") as src, open(os.path.join(app, "share", "update-key.pem"), "wb") as dst:
         dst.write(src.read())
     with open(os.path.join(app, "share", "update.json"), "w") as f:
-        json.dump({"url": url}, f)
+        json.dump(dict({"url": url}, **({"product": product} if product else {})), f)
     return app
 
 
@@ -216,6 +234,65 @@ class SignatureTest(unittest.TestCase):
         key = tool.read_public()
         self.assertEqual(len(key), 32)
         self.assertTrue(tool.update_address().startswith("https://"), "devices know where to look for updates")
+        self.assertIn("/seafire220/update-repo/", tool.update_address())
+        self.assertEqual(tool.update_address(tool.KINDS["tvbox"]["address"]), TV_ADDRESS,
+                         "TV boxes look in their own repository")
+
+    def test_each_kind_of_device_takes_only_its_own_updates(self):
+        box_update = self.shop.make("2026.12.1", notes="For boxes.", kind="tvbox")
+        self.assertEqual(os.path.basename(box_update), "companion-tvbox-2026.12.1.update")
+        with open(os.path.join(os.path.dirname(box_update), "latest.json")) as f:
+            self.assertEqual(json.load(f)["url"], "companion-tvbox-2026.12.1.update")
+        manifest = read_update(box_update, self.shop.public, installed="2026.11.20", product="companion-tvbox")
+        self.assertEqual((manifest["product"], manifest["notes"]), ("companion-tvbox", "For boxes."))
+        with self.assertRaisesRegex(UpdateError, "for a TV box, not this device"):
+            read_update(box_update, self.shop.public, installed="2026.11.20")          # on a Pi
+        pi_update = self.shop.make("2026.12.1")
+        with self.assertRaisesRegex(UpdateError, "for the Raspberry Pi device, not this device"):
+            read_update(pi_update, self.shop.public, installed="2026.11.20", product="companion-tvbox")
+        box, pi = payload_of(box_update), payload_of(pi_update)
+        self.assertEqual(json.loads(box["share/update.json"]), {"url": TV_ADDRESS, "product": "companion-tvbox"},
+                         "after a box update, the box still looks in its own repository, for its own updates")
+        self.assertIn("/seafire220/update-repo/", json.loads(pi["share/update.json"])["url"])
+        self.assertNotIn("product", json.loads(pi["share/update.json"]), "the Pi's as before")
+        for name in ("tvbox.conf", "companion-tvbox-screen", "companion-tvbox-install", "stage-in-weston",
+                     "companion-tvbox-sound.service", "check-on-box.sh"):
+            self.assertIn("system/tvbox/" + name, box, "the box's own files go with its updates")
+        self.assertFalse([n for n in pi if n.startswith("system/tvbox/")], "and only with its updates")
+        self.assertEqual(set(self.shop.tool.TVBOX_FILES), set(load_installer().TVBOX_FILES),
+                         "the installer knows where each of the box's files goes")
+
+    def test_the_owner_signs_box_updates_the_same_way(self):
+        tool = self.shop.tool
+        out = os.path.join(self.dir.name, "tv-built")
+        unsigned = tool.build("2026.12.1", self.shop.stage, None, out, any_arch=True, public_key=self.shop.public,
+                              unsigned=True, kind="tvbox")
+        self.assertTrue(unsigned.endswith("companion-tvbox-2026.12.1.unsigned.update"))
+        signed = tool.sign(unsigned, self.shop.private, public_key=self.shop.public)
+        self.assertEqual(os.path.basename(signed), "companion-tvbox-2026.12.1.update")
+        read_update(signed, self.shop.public, installed="2026.11.20", product="companion-tvbox")
+        # An update that says it is for boxes but would move them to the Pi's updates is not signed.
+        with tarfile.open(unsigned) as t:
+            manifest = json.loads(t.extractfile("manifest.json").read())
+            inner = io.BytesIO(t.extractfile("payload.tar.gz").read())
+        rebuilt = io.BytesIO()
+        with tarfile.open(fileobj=inner, mode="r:gz") as old, tarfile.open(fileobj=rebuilt, mode="w:gz") as new:
+            for member in old.getmembers():
+                data = old.extractfile(member).read() if member.isfile() else None
+                if member.name == "share/update.json":
+                    data = json.dumps({"url": "https://example.com/latest.json"}).encode()
+                    member.size = len(data)
+                new.addfile(member, io.BytesIO(data) if data is not None else None)
+        payload = rebuilt.getvalue()
+        manifest["payload_sha256"] = __import__("hashlib").sha256(payload).hexdigest()
+        wrong = os.path.join(self.dir.name, "wrong.unsigned.update")
+        with tarfile.open(wrong, "w:") as t:
+            for name, data in (("manifest.json", json.dumps(manifest).encode()), ("payload.tar.gz", payload)):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        with self.assertRaisesRegex(tool.ReleaseError, "for TV boxes, but devices that installed it"):
+            tool.sign(wrong, self.shop.private, public_key=self.shop.public)
 
 
 class FetchTest(unittest.IsolatedAsyncioTestCase):
@@ -425,8 +502,8 @@ class InstallerTest(unittest.TestCase):
         with open(os.path.join(self.data, "updates", "status.json")) as f:
             return done.returncode, json.load(f)
 
-    def bundle(self, version, models=None):
-        built = self.shop.make(version, models=models)
+    def bundle(self, version, models=None, kind="pi"):
+        built = self.shop.make(version, models=models, kind=kind)
         target = os.path.join(self.data, "updates", os.path.basename(built))
         os.replace(built, target)
         return target
@@ -519,6 +596,30 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, INSTALLER, "--boot"], capture_output=True,
                                         env=dict(os.environ, COMPANION_APP=self.app, COMPANION_DATA=self.data)).returncode, 0,
                          "nothing to do on an ordinary start")
+
+    def test_a_box_installs_box_updates_with_its_own_files_and_a_pi_refuses_them(self):
+        bundle = self.bundle("2026.12.1", kind="tvbox")
+        code, status = self.run_installer({"do": "install", "bundle": bundle})
+        self.assertEqual((code, status["state"]), (1, "failed"), "a Pi refuses a TV box update")
+        self.assertIn("not for this device", status["message"])
+        self.assertFalse(os.path.islink(os.path.join(self.app, "current")), "nothing was changed")
+        with open(os.path.join(self.app, "share", "update.json"), "w") as f:
+            json.dump({"url": TV_ADDRESS, "product": "companion-tvbox"}, f)          # now it is a box
+        Health.version = "2026.12.1"
+        code, status = self.run_installer({"do": "install", "bundle": bundle})
+        self.assertEqual((code, status["state"]), (0, "installed"), status)
+        lib = os.path.join(self.etc, "usr", "local", "lib", "companion-tvbox")
+        for name in ("companion-tvbox-screen", "companion-tvbox-install", "stage-in-weston", "check-on-box.sh"):
+            self.assertTrue(os.access(os.path.join(lib, name), os.X_OK), name)
+        dropin = os.path.join(self.etc, "etc", "systemd", "system", "companion-stage.service.d", "tvbox.conf")
+        with open(dropin) as f:
+            self.assertIn("ExecStartPre=+/usr/local/lib/companion-tvbox/companion-tvbox-screen", f.read())
+        self.assertEqual(os.stat(dropin).st_mode & 0o777, 0o644)
+        with open(os.path.join(self.app, "share", "update.json")) as f:
+            self.assertEqual(json.load(f)["product"], "companion-tvbox", "still a box, looking in its own repository")
+        pi_bundle = self.bundle("2026.12.2")
+        code, status = self.run_installer({"do": "install", "bundle": pi_bundle})
+        self.assertEqual((code, status["state"]), (1, "failed"), "and a box refuses a Pi update")
 
     def test_the_installer_checks_the_signature_itself(self):
         bundle = self.bundle("2026.12.1")

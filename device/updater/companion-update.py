@@ -63,6 +63,20 @@ SYSTEM_FILES = {
     "companion-data-check.service": "etc/systemd/system/companion-data-check.service",
     "companion-firstboot.service": "etc/systemd/system/companion-firstboot.service",
 }
+# A TV box's own files (tvbox/), which only TV box updates carry (system/tvbox/ in the update), and where each
+# goes: the screen service's drop-in, the box's services, and its helpers.
+TVBOX_FILES = {
+    "tvbox.conf": ("etc/systemd/system/companion-stage.service.d/tvbox.conf", 0o644),
+    "companion-tvbox-sound.service": ("etc/systemd/system/companion-tvbox-sound.service", 0o644),
+    "companion-tvbox-cec.service": ("etc/systemd/system/companion-tvbox-cec.service", 0o644),
+    "companion-tvbox-install.service": ("etc/systemd/system/companion-tvbox-install.service", 0o644),
+    "stage-in-weston": ("usr/local/lib/companion-tvbox/stage-in-weston", 0o755),
+    "companion-tvbox-screen": ("usr/local/lib/companion-tvbox/companion-tvbox-screen", 0o755),
+    "companion-tvbox-sound": ("usr/local/lib/companion-tvbox/companion-tvbox-sound", 0o755),
+    "companion-tvbox-cec": ("usr/local/lib/companion-tvbox/companion-tvbox-cec", 0o755),
+    "companion-tvbox-install": ("usr/local/lib/companion-tvbox/companion-tvbox-install", 0o755),
+    "check-on-box.sh": ("usr/local/lib/companion-tvbox/check-on-box.sh", 0o755),
+}
 MAX_UPDATE = 700 * 1024 * 1024
 
 
@@ -85,6 +99,17 @@ def installed_version():
             return f.read().strip() or "0"
     except OSError:
         return "0"
+
+
+def installed_product():
+    """Which kind of device this is, for updates: share/update.json's product ("companion", the Raspberry Pi
+    device, when it does not say; "companion-tvbox" on a TV box)."""
+    try:
+        with open(os.path.join(APP, "share", "update.json"), encoding="utf-8") as f:
+            product = json.load(f).get("product")
+        return product if isinstance(product, str) and product else "companion"
+    except (OSError, ValueError, AttributeError):
+        return "companion"
 
 
 def set_status(state, **more):
@@ -135,8 +160,8 @@ def verify(bundle):
         if done.returncode != 0:
             raise ValueError("the update is not signed by this device's maker")
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-        if manifest.get("product") != "companion" or manifest.get("format") != 1:
-            raise ValueError("the update is not for this device")
+        if manifest.get("product") != installed_product() or manifest.get("format") != 1:
+            raise ValueError("the update is not for this device (it is for %s)" % manifest.get("product"))
         if version_key(manifest.get("version")) <= version_key(installed_version()):
             raise ValueError("the update is not newer than the installed software")
         digest = hashlib.sha256()
@@ -207,20 +232,24 @@ def release_of(name):
 
 
 def install_system_files(release):
-    """The version's own system files (services, permissions, the updater), where they belong."""
+    """The version's own system files (services, permissions, the updater; and on a TV box its own files),
+    where they belong."""
     folder = os.path.join(release, "system")
     changed = False
     if os.path.isdir(folder):
-        for name, destination in SYSTEM_FILES.items():
-            source = os.path.join(folder, name)
-            if not os.path.isfile(source):
+        wanted = [(os.path.join(folder, name), destination, 0o600 if name.endswith(".nmconnection") else 0o644)
+                  for name, destination in SYSTEM_FILES.items()]
+        wanted += [(os.path.join(folder, "tvbox", name), destination, mode)
+                   for name, (destination, mode) in TVBOX_FILES.items()]
+        for source, destination, mode in wanted:
+            if not os.path.isfile(source) or os.path.islink(source):
                 continue
             target = os.path.join(ETC, destination)
-            if os.path.isfile(target) and _same(source, target):
+            if os.path.isfile(target) and _same(source, target) and (os.stat(target).st_mode & 0o777) == mode:
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(source, target + ".new")
-            os.chmod(target + ".new", 0o600 if name.endswith(".nmconnection") else 0o644)
+            os.chmod(target + ".new", mode)
             os.replace(target + ".new", target)
             changed = True
         updater = os.path.join(folder, "companion-update.py")

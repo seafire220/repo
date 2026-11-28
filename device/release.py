@@ -4,7 +4,7 @@
     python3 device/release.py keygen
     python3 device/release.py check
     python3 device/release.py sign companion-2026.12.1.unsigned.update
-    python3 device/release.py build --version 2026.12.1 --stage-binary PATH [--notes "What changed"]
+    python3 device/release.py build --version 2026.12.1 --stage-binary PATH [--notes "What changed"] [--device tvbox]
 
 keygen makes the key pair updates are signed with, in ~/companion-signing. The private key
 (update-key-private.pem) is the one thing that lets anyone update every device you have sold: keep it
@@ -19,6 +19,12 @@ sign signs an update built without a key: the "Make an update" workflow on GitHu
 .unsigned.update file), or `build --unsigned` does. It writes `companion-<version>.update` and
 `latest.json` beside it (or in --out). Publish both: a new release of your update repository, with the
 two files attached.
+
+Each kind of device has its own updates, signed with the same key: the Raspberry Pi device's (product
+"companion", published in seafire220/update-repo: device/config/update.json) and a TV box's (product
+"companion-tvbox", `build --device tvbox` or the "Make a TV box update" workflow, published in
+seafire220/update-repo-tv: tvbox/config/update.json). A TV box update also carries the box's own files
+(tvbox/). Each device refuses the other kind's updates; sign says which kind an update is for.
 
 build makes the update here, from this copy of the project, and signs it unless --unsigned is given.
 The stage program must be the 64-bit ARM build (stage/README.md); --any-arch skips that check, for
@@ -44,6 +50,28 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC_KEY = os.path.join(REPO, "device", "config", "update-key.pem")
 UPDATE_ADDRESS = os.path.join(REPO, "device", "config", "update.json")
 DEFAULT_KEY = "~/companion-signing/update-key-private.pem"
+# The kinds of device, each with its own updates: what their manifests call them, where their devices look
+# (the address a version carries in share/update.json), and the update files' names.
+KINDS = {
+    "pi": {"product": "companion", "address": UPDATE_ADDRESS, "name": "companion",
+           "label": "the Raspberry Pi device"},
+    "tvbox": {"product": "companion-tvbox", "address": os.path.join(REPO, "tvbox", "config", "update.json"),
+              "name": "companion-tvbox", "label": "TV boxes"},
+}
+PRODUCT_KIND = {kind["product"]: name for name, kind in KINDS.items()}
+# A TV box's own files, carried by its updates as system/tvbox/<name> (the installer knows where each goes).
+TVBOX_FILES = {
+    "tvbox.conf": "tvbox/config/companion-stage-tvbox.conf",
+    "companion-tvbox-sound.service": "tvbox/config/companion-tvbox-sound.service",
+    "companion-tvbox-cec.service": "tvbox/config/companion-tvbox-cec.service",
+    "companion-tvbox-install.service": "tvbox/config/companion-tvbox-install.service",
+    "stage-in-weston": "tvbox/bin/stage-in-weston",
+    "companion-tvbox-screen": "tvbox/bin/companion-tvbox-screen",
+    "companion-tvbox-sound": "tvbox/bin/companion-tvbox-sound",
+    "companion-tvbox-cec": "tvbox/bin/companion-tvbox-cec",
+    "companion-tvbox-install": "tvbox/bin/companion-tvbox-install",
+    "check-on-box.sh": "tvbox/check-on-box.sh",
+}
 SYSTEM_FILES = {
     "companion-core.service": "device/systemd/companion-core.service",
     "companion-stage.service": "device/systemd/companion-stage.service",
@@ -135,8 +163,10 @@ def check(key=DEFAULT_KEY, public_key=PUBLIC_KEY):
         print("They do NOT match: devices made from this project would refuse updates signed with this key.")
         return False
     print("They match: devices made from this project accept updates you sign with this key.")
-    address = update_address()
-    print("Devices look for updates at: %s" % (address or "(nowhere: device/config/update.json has no url)"))
+    for kind in KINDS.values():
+        address = update_address(kind["address"])
+        print("Updates for %s are looked for at: %s" % (
+            kind["label"], address or "(nowhere: %s has no url)" % os.path.relpath(kind["address"], REPO)))
     return True
 
 
@@ -181,7 +211,7 @@ def _commit():
         return ""
 
 
-def _payload(version, stage_binary, requirements=None, wheels=None, models=None, public_key=PUBLIC_KEY):
+def _payload(version, stage_binary, requirements=None, wheels=None, models=None, public_key=PUBLIC_KEY, kind="pi"):
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w:gz") as tar:
         _add_tree(tar, os.path.join(REPO, "core"), "core")
@@ -198,7 +228,7 @@ def _payload(version, stage_binary, requirements=None, wheels=None, models=None,
                     _add(tar, "share/vrma/" + name, f.read())
         with open(public_key, "rb") as f:
             _add(tar, "share/update-key.pem", f.read())
-        with open(UPDATE_ADDRESS, "rb") as f:
+        with open(KINDS[kind]["address"], "rb") as f:
             _add(tar, "share/update.json", f.read())
         third_party = os.path.join(REPO, "THIRD_PARTY.md")
         if os.path.isfile(third_party):
@@ -209,6 +239,10 @@ def _payload(version, stage_binary, requirements=None, wheels=None, models=None,
         for name, source in SYSTEM_FILES.items():
             with open(os.path.join(REPO, source), "rb") as f:
                 _add(tar, "system/" + name, f.read(), 0o755 if name.endswith(".py") else 0o644)
+        if kind == "tvbox":
+            for name, source in TVBOX_FILES.items():
+                with open(os.path.join(REPO, source), "rb") as f:
+                    _add(tar, "system/tvbox/" + name, f.read(), 0o644 if "." in name and not name.endswith(".sh") else 0o755)
         if requirements:
             with open(requirements, "rb") as f:
                 _add(tar, "requirements.txt", f.read())
@@ -236,9 +270,12 @@ def _latest(path, version, notes):
 
 
 def build(version, stage_binary, key=None, out="dist", notes="", min_version="", requirements=None, wheels=None,
-          models=None, any_arch=False, public_key=PUBLIC_KEY, unsigned=False):
+          models=None, any_arch=False, public_key=PUBLIC_KEY, unsigned=False, kind="pi"):
     """Write OUT/companion-<version>.update and OUT/latest.json (or, unsigned, OUT/companion-<version>.unsigned.update,
-    to sign with `sign`). Returns the update's path."""
+    to sign with `sign`); for TV boxes (kind "tvbox"), companion-tvbox-<version>.... Returns the update's path."""
+    if kind not in KINDS:
+        raise ReleaseError("the kind of device is pi or tvbox, not %s" % kind)
+    product, name = KINDS[kind]["product"], KINDS[kind]["name"]
     project = read_public(public_key)
     seed = None
     if not unsigned:
@@ -246,15 +283,15 @@ def build(version, stage_binary, key=None, out="dist", notes="", min_version="",
         if ed25519.public_key(seed) != project:
             raise ReleaseError("the private key does not match device/config/update-key.pem: devices would refuse "
                                "this update")
-    if not update_address():
-        raise ReleaseError("device/config/update.json has no update address: devices given this update would stop "
-                           "looking for updates")
+    if not update_address(KINDS[kind]["address"]):
+        raise ReleaseError("%s has no update address: devices given this update would stop looking for updates"
+                           % os.path.relpath(KINDS[kind]["address"], REPO))
     if not os.path.isfile(stage_binary) or (not any_arch and not _is_arm64(stage_binary)):
         raise ReleaseError("the stage program must be the 64-bit ARM build (stage/README.md)")
     if not version or not all(p.isdigit() for p in version.split(".")):
         raise ReleaseError("a version is numbers with dots, such as 2026.12.1")
-    payload_bytes = _payload(version, stage_binary, requirements, wheels, models, public_key)
-    manifest = {"format": 1, "product": "companion", "version": version, "min_version": min_version or "",
+    payload_bytes = _payload(version, stage_binary, requirements, wheels, models, public_key, kind)
+    manifest = {"format": 1, "product": product, "version": version, "min_version": min_version or "",
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "notes": notes,
                 "payload_sha256": hashlib.sha256(payload_bytes).hexdigest(), "payload_size": len(payload_bytes)}
     commit = _commit()
@@ -263,15 +300,16 @@ def build(version, stage_binary, key=None, out="dist", notes="", min_version="",
     manifest_bytes = json.dumps(manifest, indent=1).encode()
     os.makedirs(out, exist_ok=True)
     if unsigned:
-        path = os.path.join(out, "companion-%s.unsigned.update" % version)
+        path = os.path.join(out, "%s-%s.unsigned.update" % (name, version))
         _write_update(path, manifest_bytes, payload_bytes)
         print("Made %s (%.1f MB). Sign it with: python3 device/release.py sign %s" % (
             os.path.basename(path), os.path.getsize(path) / 1e6, os.path.basename(path)))
         return path
-    path = os.path.join(out, "companion-%s.update" % version)
+    path = os.path.join(out, "%s-%s.update" % (name, version))
     _write_update(path, manifest_bytes, payload_bytes, ed25519.sign(seed, manifest_bytes))
     _latest(path, version, notes)
-    print("Made %s (%.1f MB) and latest.json in %s" % (os.path.basename(path), os.path.getsize(path) / 1e6, out))
+    print("Made %s (%.1f MB) and latest.json in %s, for %s" % (os.path.basename(path), os.path.getsize(path) / 1e6,
+                                                               out, KINDS[kind]["label"]))
     return path
 
 
@@ -296,14 +334,17 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
         manifest = json.loads(manifest_bytes)
     except ValueError:
         raise ReleaseError("the update's description cannot be read")
-    if not isinstance(manifest, dict) or manifest.get("product") != "companion" or manifest.get("format") != 1:
+    if not isinstance(manifest, dict) or manifest.get("product") not in PRODUCT_KIND or manifest.get("format") != 1:
         raise ReleaseError("this is not an update for the character device")
+    kind = KINDS[PRODUCT_KIND[manifest["product"]]]
     if hashlib.sha256(payload_bytes).hexdigest() != manifest.get("payload_sha256"):
         raise ReleaseError("the update's contents do not match its description; it was not signed")
     try:
         with tarfile.open(fileobj=io.BytesIO(payload_bytes), mode="r:gz") as payload:
             carried_key = payload.extractfile("share/update-key.pem").read()
-            carried_address = json.loads(payload.extractfile("share/update.json").read()).get("url", "")
+            carried = json.loads(payload.extractfile("share/update.json").read())
+            carried_address = carried.get("url", "")
+            carried_product = carried.get("product") or "companion"
             files = len(payload.getmembers())
     except (KeyError, AttributeError, ValueError, tarfile.TarError):
         raise ReleaseError("the update does not carry an update key and address; it was not signed")
@@ -318,9 +359,13 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
     if not str(carried_address).strip():
         raise ReleaseError("the update has no update address: devices that installed it would stop looking for "
                            "updates. It was not signed.")
+    if carried_product != manifest["product"]:
+        raise ReleaseError("the update is for %s, but devices that installed it would then look for %s updates: it "
+                           "was not signed." % (kind["label"], KINDS[PRODUCT_KIND.get(carried_product, "pi")]["label"]))
     if os.path.isfile(public_key) and read_public(public_key) != public:
         print("Note: this copy of the project has a different public key; the update itself carries yours.")
     version = str(manifest.get("version", ""))
+    print("For:      %s" % kind["label"])
     print("Version:  %s" % version)
     print("Notes:    %s" % (manifest.get("notes") or "(none)"))
     print("Built:    %s%s" % (manifest.get("created", "?"), (" from commit " + manifest["commit"][:12]) if manifest.get("commit") else ""))
@@ -328,12 +373,20 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
     print("Devices will next look for updates at: %s" % carried_address)
     out = out or os.path.dirname(os.path.abspath(unsigned_path))
     os.makedirs(out, exist_ok=True)
-    path = os.path.join(out, "companion-%s.update" % version)
+    path = os.path.join(out, "%s-%s.update" % (kind["name"], version))
     _write_update(path, manifest_bytes, payload_bytes, ed25519.sign(seed, manifest_bytes))
     _latest(path, version, str(manifest.get("notes") or ""))
     print("Signed: %s and latest.json in %s" % (os.path.basename(path), out))
-    print("Publish both as a new release of your update repository (docs/32-updates.md).")
+    print("Publish both as a new release of %s (docs/32-updates.md)." % _repository(carried_address))
     return path
+
+
+def _repository(url):
+    """The GitHub repository an update address is in ("seafire220/update-repo-tv"), or the address itself."""
+    parts = str(url).split("/")
+    if len(parts) > 4 and parts[2] == "github.com":
+        return parts[3] + "/" + parts[4]
+    return "your update repository (%s)" % url
 
 
 def main(argv=None):
@@ -359,6 +412,8 @@ def main(argv=None):
     b.add_argument("--wheels")
     b.add_argument("--models")
     b.add_argument("--any-arch", action="store_true")
+    b.add_argument("--device", choices=sorted(KINDS), default="pi",
+                   help="which kind of device the update is for: pi (default) or tvbox")
     args = parser.parse_args(argv)
     try:
         if args.command == "keygen":
@@ -371,7 +426,8 @@ def main(argv=None):
             if bool(args.requirements) != bool(args.wheels):
                 raise ReleaseError("--requirements and --wheels go together")
             build(args.version, args.stage_binary, None if args.unsigned else args.key, args.out, args.notes,
-                  args.min_version, args.requirements, args.wheels, args.models, args.any_arch, unsigned=args.unsigned)
+                  args.min_version, args.requirements, args.wheels, args.models, args.any_arch, unsigned=args.unsigned,
+                  kind=args.device)
     except ReleaseError as error:
         print("release.py: %s" % error, file=sys.stderr)
         return 1

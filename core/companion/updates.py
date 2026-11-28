@@ -6,6 +6,10 @@ owner's Ed25519 signature of the manifest) and `payload.tar.gz` (the new softwar
 the payload's SHA-256, so a signed manifest vouches for the whole update. The public half of the key is
 part of the device's software (`share/update-key.pem`); the private half never leaves the owner.
 
+Each kind of device has its own updates: `share/update.json` names where they are published and which
+product they are for ("companion", the Raspberry Pi device, when it does not say; "companion-tvbox" on a TV
+box, whose updates come from their own repository). An update for the other kind is refused.
+
 This side runs as the service's own unprivileged user and cannot change the software. It finds updates
 (at the address in `share/update.json`, or one the owner uploads), checks them, and asks the installer
 (`device/updater/companion-update.py`, run as root by systemd when a request appears) to install one.
@@ -25,7 +29,8 @@ import urllib.parse
 from .store import write_atomic
 
 APP = os.environ.get("COMPANION_APP", "/opt/companion")
-PRODUCT = "companion"
+PRODUCT = "companion"                 # the Raspberry Pi device's updates; a TV box's are PRODUCTS' other one
+PRODUCTS = {"companion": "the Raspberry Pi device", "companion-tvbox": "a TV box"}
 MAX_UPDATE = 700 * 1024 * 1024        # bytes in one update file
 MAX_MANIFEST = 64 * 1024
 CHECK_TIMEOUT = 20
@@ -61,14 +66,17 @@ def newer(version, than):
 
 
 def channel(app=APP):
-    """Where to look for updates and with which key: {"url", "key"}; either may be missing."""
+    """Where to look for updates, with which key, and for which product: {"url", "key", "product"}; the url and
+    key may be missing; the product is the Pi device's unless share/update.json names another."""
     share = os.path.join(app, "share")
-    out = {"url": "", "key": ""}
+    out = {"url": "", "key": "", "product": PRODUCT}
     try:
         with open(os.path.join(share, "update.json"), encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and isinstance(data.get("url"), str):
             out["url"] = data["url"].strip()
+        if isinstance(data, dict) and data.get("product") in PRODUCTS:
+            out["product"] = data["product"]
     except (OSError, ValueError):
         pass
     key = os.path.join(share, "update-key.pem")
@@ -95,9 +103,10 @@ def verify_signature(data, signature, key_path):
         return done.returncode == 0
 
 
-def read_update(path, key_path, installed=None):
+def read_update(path, key_path, installed=None, product=PRODUCT):
     """Check an update file: its manifest signed by the key, its payload the one the manifest names, for
-    this product and newer than what is installed. Returns the manifest. Raises UpdateError saying why."""
+    this kind of device (`product`) and newer than what is installed. Returns the manifest. Raises
+    UpdateError saying why."""
     installed = installed or current_version()
     try:
         size = os.path.getsize(path)
@@ -127,8 +136,12 @@ def read_update(path, key_path, installed=None):
             manifest = json.loads(manifest_bytes.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise UpdateError("the update's description cannot be read")
-        if not isinstance(manifest, dict) or manifest.get("product") != PRODUCT or manifest.get("format") != 1:
+        if not isinstance(manifest, dict) or manifest.get("format") != 1:
             raise UpdateError("the update is not for this device")
+        if manifest.get("product") != product:
+            other = PRODUCTS.get(manifest.get("product"))
+            raise UpdateError("the update is for %s, not this device" % other if other else
+                              "the update is not for this device")
         version = str(manifest.get("version", ""))
         if not version_key(version) or not newer(version, installed):
             raise UpdateError("the update (%s) is not newer than this software (%s)" % (version or "?", installed))
@@ -267,7 +280,8 @@ class Updates:
         """Check an update file (downloaded, or uploaded by the owner) and keep it, ready to install.
         Returns its manifest. Raises UpdateError (and removes the file) if it is not a good update."""
         try:
-            manifest = read_update(path, channel(self.app)["key"])
+            where = channel(self.app)
+            manifest = read_update(path, where["key"], product=where["product"])
         except UpdateError as error:
             _remove(path)
             self._save(error=str(error))

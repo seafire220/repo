@@ -1189,3 +1189,23 @@ rejected. Settled entries are not reopened without new evidence.
   write, but joystick buttons, and the power button would need the core to switch the box off); **keyboard F13
   and F14** from the board (held keys repeat); powering the screen **from the box's USB ports** (both are in use,
   and the box's socket would carry everything).
+
+## D-078 — TV boxes take their updates from their own repository
+
+- Date: 2026-11-28
+- Decision: the owner gave TV boxes their own update repository, seafire220/update-repo-tv. Boxes' software
+  carries its address (`tvbox/config/update.json`, written over the Pi's at install), and their updates are a
+  product of their own, `companion-tvbox`, in the signed manifest: each device takes only its own product
+  (`share/update.json` says which; the Pi's, saying nothing, stays `companion`), checked by both the service and
+  the root installer. TV box updates are built by a workflow of their own (*Make a TV box update*,
+  `release.py build --device tvbox`), signed with the same key by the same `release.py sign`, which refuses an
+  update whose address would move devices to the other kind's updates, and carry the box's own files
+  (`tvbox/`), which the installer puts in place from a fixed list; the box's image keeps them with its first
+  version, so going back restores them.
+- Why: the owner's wish to keep the two versions apart; and a box's own scripts (the screen's settings, the
+  installer card, the helpers) could otherwise only be fixed by a new image. A product of its own, rather than a
+  field the devices check, also makes devices sold before this change (which take only `companion`) refuse
+  box updates.
+- Rejected: one repository for both (devices read its latest release, which can describe only one update, so
+  each kind's release would hide the other's); a second signing key (one more secret to keep, for no gain: the product
+  in the signed manifest already keeps them apart).

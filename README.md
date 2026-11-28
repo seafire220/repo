@@ -52,7 +52,9 @@ updates (`release.py`) carry the same parts.
    [docs/29-hardware-setup.md](docs/29-hardware-setup.md).
 4. After that, sold devices update themselves over the internet from signed updates published in
    [`seafire220/update-repo`](https://github.com/seafire220/update-repo), with no reflashing:
-   [docs/32-updates.md](docs/32-updates.md).
+   [docs/32-updates.md](docs/32-updates.md). TV boxes have their own:
+   [`seafire220/update-repo-tv`](https://github.com/seafire220/update-repo-tv) (built by *Make a TV box
+   update*); each kind refuses the other's updates.
 
 The image's release also gets the source code of every operating-system package in it, which the
 GNU GPL and LGPL require to be offered with the device. The device's notice sends owners there, so

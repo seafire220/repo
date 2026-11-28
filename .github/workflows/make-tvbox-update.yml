@@ -1,0 +1,81 @@
+# Builds a software update for TV boxes, unsigned (docs/32-updates.md, "TV boxes"). The Raspberry Pi
+# device's updates are made by "Make an update" and published in seafire220/update-repo; TV boxes look for
+# theirs in seafire220/update-repo-tv, and each kind refuses the other's.
+#
+# Run it from the Actions tab: "Make a TV box update" -> "Run workflow", with the version (newer than the
+# last, such as 2026.12.1) and what changed. It tests the software, builds the screen program for 64-bit
+# ARM, and attaches companion-tvbox-<version>.unsigned.update to the run: the shared software, plus the box's
+# own files (tvbox/: the screen's settings, the installer card, the box's helpers). Download it, sign it on
+# your own computer (python3 device/release.py sign ..., with the same key as the Pi's updates), and publish
+# the two files it makes as a release of seafire220/update-repo-tv. The private key never comes here.
+name: Make a TV box update
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version: numbers with dots, newer than the last TV box update (for example 2026.12.1)"
+        required: true
+        type: string
+      notes:
+        description: "What changed (buyers see this on the settings page)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,4}$'; then
+            echo "::error::A version is numbers with dots, such as 2026.12.1"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Test the core service
+        run: |
+          python3 -m pip install --quiet aiohttp numpy pillow qrcode anthropic
+          cd core && python3 -m unittest discover -s tests
+
+      - name: Install the tools for building the screen program for 64-bit ARM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu
+          rustup target add aarch64-unknown-linux-gnu
+
+      - name: Test the screen program
+        run: cd stage && cargo test --release
+
+      - name: Build the screen program for 64-bit ARM
+        run: cd stage && cargo build --release --target aarch64-unknown-linux-gnu
+
+      - name: Check the screen program's licence list matches its libraries
+        run: python3 stage/tools/notices.py --check
+
+      - name: Make the TV box update (unsigned)
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          python3 device/release.py build --device tvbox --unsigned --version "$VERSION" --notes "$NOTES" \
+              --stage-binary stage/target/aarch64-unknown-linux-gnu/release/stage --out dist
+          cp stage/target/aarch64-unknown-linux-gnu/release/stage dist/stage-aarch64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-tvbox-${{ inputs.version }}-unsigned
+          path: |
+            dist/companion-tvbox-*.unsigned.update
+            dist/stage-aarch64
+          retention-days: 30
+          if-no-files-found: error

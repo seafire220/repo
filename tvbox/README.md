@@ -171,6 +171,17 @@ in and run `armbian-install`, choosing the box's model from its list (the X96 Ma
 box, its sound cards, its input devices (the remote among them), its network devices, the screen's size and
 the frame rate, and the logs. Nothing private is in it.
 
+## Updates
+
+TV boxes update themselves over the internet, like the Pi device, but from **their own update repository**,
+[seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv), and they take only TV box updates (a
+Pi's are refused, and a Pi refuses theirs). A TV box update is made by **Actions → Make a TV box update**, signed
+on your computer with the same key as the Pi's updates, and published as a release of update-repo-tv:
+`docs/32-updates.md`, "TV boxes". Besides the shared software it carries the box's own files from this folder (the
+screen's settings script and drop-in, the sound and HDMI-CEC helpers, the installer card's script, the on-box
+check), so a fix to them reaches boxes already sold. Your settings in `/etc/companion/weston.ini` and
+`/etc/default/companion` are left alone.
+
 ## Testing a box
 
 The checks to run on a new box, in order, are T1 to T10 in `docs/15-hardware-test-plan.md`. With a maker's image,

@@ -289,6 +289,25 @@ class FilesTest(unittest.TestCase):
         with open(os.path.join(TVBOX, "build-image.sh")) as f:
             self.assertIn("BOARD=x96-max-plus", f.read())
 
+    def test_boxes_take_updates_from_their_own_repository(self):
+        import json
+        with open(os.path.join(TVBOX, "config", "update.json")) as f:
+            self.assertEqual(json.load(f), {
+                "url": "https://github.com/seafire220/update-repo-tv/releases/latest/download/latest.json",
+                "product": "companion-tvbox"})
+        with open(os.path.join(REPO, "device", "config", "update.json")) as f:
+            self.assertIn("/seafire220/update-repo/", json.load(f)["url"], "the Pi's own, unchanged")
+        with open(os.path.join(TVBOX, "install.sh")) as f:
+            install = f.read()
+        self.assertIn('install -m 0644 "$HERE/config/update.json" "$RELEASE/share/update.json"', install)
+        self.assertIn('"$RELEASE/system/tvbox/', install, "the box's own files go with the version")
+        with open(os.path.join(REPO, ".github", "workflows", "make-tvbox-update.yml")) as f:
+            workflow = f.read()
+        self.assertIn("release.py build --device tvbox --unsigned", workflow)
+        self.assertIn("name: companion-tvbox-${{ inputs.version }}-unsigned", workflow)
+        with open(os.path.join(TVBOX, "check-image.sh")) as f:
+            self.assertIn("update-repo-tv/releases/latest/download/latest.json", f.read())
+
     def test_the_scripts_are_well_formed(self):
         for name in ("install.sh", "build-image.sh", "check-image.sh", "check-on-box.sh", "bin/companion-tvbox-cec",
                      "bin/companion-tvbox-sound", "bin/stage-in-weston", "bin/companion-tvbox-screen",

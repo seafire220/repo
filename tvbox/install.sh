@@ -15,6 +15,8 @@
 #   - sound: a USB speaker and microphone (the ReSpeaker Lite), as on the Pi; or the TV's speakers by HDMI,
 #     whose route on the box's own sound card is set at each start;
 #   - NetworkManager looks after the Ethernet socket too, and the USB connection to a computer is off;
+#   - updates come from the TV box's own update repository (seafire220/update-repo-tv: config/update.json),
+#     and only TV box updates are taken; the box's own files go with the version, so going back restores them;
 #   - with --image: root's password is locked (Armbian's images come with root/1234), remote login stays off
 #     unless --ssh-key gives a public key to let in (and then only with that key), and Armbian's first-login
 #     questions are skipped;
@@ -89,6 +91,19 @@ systemctl daemon-reload || true
 # The installer's service does nothing unless the card is an installer (below).
 systemctl enable companion-tvbox-sound.service companion-tvbox-cec.service companion-tvbox-install.service
 systemctl disable companion-usb.service companion-usb-dhcp.service 2>/dev/null || true
+
+say "TV box: its own updates"
+# The version just installed (device/install.sh) looks for updates where TV box updates are published, and
+# takes only those (docs/32-updates.md, "TV boxes"). Its system folder also keeps the box's own files, as
+# TV box updates carry them, so going back to this version puts them back as they were.
+RELEASE="$(readlink -f /opt/companion/current)"
+install -m 0644 "$HERE/config/update.json" "$RELEASE/share/update.json"
+install -d "$RELEASE/system/tvbox"
+install -m 0644 "$HERE/config/companion-stage-tvbox.conf" "$RELEASE/system/tvbox/tvbox.conf"
+install -m 0644 "$HERE/config/companion-tvbox-sound.service" "$HERE/config/companion-tvbox-cec.service" \
+    "$HERE/config/companion-tvbox-install.service" "$RELEASE/system/tvbox/"
+install -m 0755 "$HERE/bin/stage-in-weston" "$HERE/bin/companion-tvbox-screen" "$HERE/bin/companion-tvbox-sound" \
+    "$HERE/bin/companion-tvbox-cec" "$HERE/bin/companion-tvbox-install" "$HERE/check-on-box.sh" "$RELEASE/system/tvbox/"
 
 if [ "$IMAGE" = 1 ]; then
     say "TV box: locking the image"

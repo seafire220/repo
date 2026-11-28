@@ -123,12 +123,45 @@ It refuses to sign with a key that doesn't match `device/config/update-key.pem`,
 
 **System packages.** A new operating-system package (`apt`) can't come in an update. Ship it in the next image, and keep updates working without it.
 
+## TV boxes: their own updates
+
+TV boxes (`tvbox/README.md`) have their own update repository and their own updates, kept apart from the
+Raspberry Pi device's:
+
+| | Raspberry Pi device | TV boxes |
+|---|---|---|
+| Update repository | [seafire220/update-repo](https://github.com/seafire220/update-repo) | [seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) |
+| The address its software carries | `device/config/update.json` | `tvbox/config/update.json` |
+| Product (in each update's signed description) | `companion` | `companion-tvbox` |
+| Built by | **Actions → Make an update** | **Actions → Make a TV box update** |
+| The update file | `companion-<version>.update` | `companion-tvbox-<version>.update` |
+
+- **Each refuses the other's updates**, whether found online or chosen as a file on the settings page: a
+  Pi says the update "is for a TV box, not this device", and a box the same of a Pi's. Devices made before
+  this change only ever took `companion` updates, so they refuse box updates too.
+- **One key signs both.** Sign a TV box update exactly as a Pi's (`python3 device/release.py sign ...`):
+  it says which kind it is for ("For: TV boxes") and which repository to publish it in, and refuses an
+  update that would move devices to the other kind's updates.
+- **A TV box update also carries the box's own files** (`tvbox/`: the screen service's drop-in and the
+  screen's settings, the box's sound and HDMI-CEC services and helpers, the installer card's service and
+  script, the on-box check), and the installer puts each where it belongs (a fixed list, as for the
+  system files). The settings in `/etc/companion/weston.ini` and `/etc/default/companion` are never
+  touched. A box's image keeps the same files with its first version, so going back restores them.
+- **Versions** run separately for each kind (each device compares with what it runs), but the same
+  version number for both means the same software: give a TV box update the version of the Pi update
+  made from the same code.
+
+**Releasing one:** as above, with **Make a TV box update** in step 1 (its artifact is
+`companion-tvbox-<version>-unsigned`), and in step 5 a release of
+[seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) (tag `v<version>`, the two files
+attached). Until its first release, boxes find nothing there and count themselves up to date.
+
 ## Safety
 
-- A device installs only updates signed by your key, for this product (`"product": "companion"`), whose contents match the signed hash, and **newer** than what it runs. That stops anyone replaying an old, signed version with a known bug.
+- A device installs only updates signed by your key, for its own product (`"product": "companion"` on a Raspberry Pi device, `"companion-tvbox"` on a TV box), whose contents match the signed hash, and **newer** than what it runs. That stops anyone replaying an old, signed version with a known bug, or giving one kind of device the other's software.
 - The key is checked twice: by the service that downloads, and again by the root installer. The installer never trusts the service's word.
 - The update file's contents are unpacked only inside the new version's folder. Paths that would escape, and links of any kind, are refused.
-- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule and the updater.
+- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule and the updater (and on a TV box, its own fixed list in `tvbox/`).
 - The update address can be plain or hijacked; it doesn't matter. Only your signature does.
 - Updates are fetched by the device, so nothing reaches into it from outside. It still answers only on its home network.
 
