@@ -89,9 +89,15 @@ jobs:
           fi
           sudo apt-get install -y -q qemu-user-static binfmt-support
           command -v gh >/dev/null || sudo apt-get install -y -q gh
-          # The ordinary image (not the touch edition: both have the same packages).
-          gh release download "$IMAGE_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern 'companion-tvbox-*.img.xz' --dir "$RUNNER_TEMP/image"
-          image="$(ls "$RUNNER_TEMP"/image/*.img.xz | grep -v -- '-touch' | head -n 1)"
+          # An ordinary card image (not a touch edition or an installer card: the packages are the same).
+          name="$(gh release view "$IMAGE_RELEASE" --repo "$GITHUB_REPOSITORY" --json assets --jq \
+              '[.assets[].name | select(endswith(".img.xz")) | select(test("-(touch|installer)\\.img\\.xz$") | not)][0] // ""')"
+          if [ -z "$name" ]; then
+            echo "::error::$IMAGE_RELEASE has no ordinary card image"
+            exit 1
+          fi
+          gh release download "$IMAGE_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/image"
+          image="$RUNNER_TEMP/image/$name"
           # shellcheck disable=SC2086
           sudo ./device/os-packages.sh "$image" "$RUNNER_TEMP/debs" $PACKAGES
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/debs"
