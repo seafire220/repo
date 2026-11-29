@@ -722,7 +722,7 @@ impl StageApp {
 			_ => None,
 		};
 		if let Some(r) = regions {
-			self.touch.set_regions(r);
+			self.touch.set_regions(r.clamped());
 		}
 	}
 

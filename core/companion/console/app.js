@@ -578,6 +578,13 @@ function setStatus(s) {
   if (s.ringing) showRinging(s.ringing);
   if (s.storage_recovered !== undefined) $("storage-recovered").hidden = !s.storage_recovered;
   if (s.backlight !== undefined) $("dev-brightness-row").hidden = !s.backlight;
+  if (s.touch !== undefined) {
+    // A touch edition: its settings, and how close the character on the screen and its owner have grown.
+    $("dev-touch").hidden = !s.touch;
+    const bond = s.touch && s.touch.bond;
+    text($("dev-touch-bond"), bond && bond.total !== undefined ? "Patted " + bond.headpats + " times, cheek stroked " +
+      bond.cheek_rubs + ", poked " + bond.pokes + ", " + bond.treats + " treats: " + bond.bond.toLowerCase() + "." : "");
+  }
   if (s.usb) {
     $("usb-status").hidden = !s.usb.available;
     text($("usb-status"), s.usb.connected ? "A computer is connected by USB: it reaches this page at " + s.usb.address + "." :
@@ -1433,6 +1440,15 @@ async function loadSettings() {
   $("dev-sleep-from").value = screen.sleep_from ?? 23;
   $("dev-sleep-to").value = screen.sleep_to ?? 7;
   $("dev-brightness").value = screen.brightness ?? 100;
+  const touch = s.touch || {};
+  $("dev-touch-on").checked = touch.enabled !== false;
+  $("dev-touch-character").checked = touch.character_touch !== false;
+  $("dev-touch-speak").checked = touch.spoken_reactions !== false;
+  $("dev-touch-wait").value = touch.reaction_cooldown ?? 25;
+  $("dev-touch-effects").checked = touch.effects !== false;
+  $("dev-touch-sounds").checked = touch.sounds !== false;
+  $("dev-touch-hide").value = touch.auto_hide ?? 8;
+  $("dev-touch-rotation").value = String(touch.rotation ?? 0);
   $("dev-family").checked = !!(s.family_safe || {}).on;
   $("dev-family-pw-row").hidden = true;
   renderKeys(await api("GET", "/api/keys"));
@@ -1893,6 +1909,12 @@ $("btn-save-device").addEventListener("click", async () => {
       captions: { on: $("dev-captions").checked, heard: $("dev-captions-heard").checked, size: $("dev-captions-size").value },
       screen: { sleep: $("dev-sleep").checked, how: $("dev-sleep-how").value, sleep_from: Number($("dev-sleep-from").value),
                 sleep_to: Number($("dev-sleep-to").value), brightness: Number($("dev-brightness").value) },
+      // The touch screen's settings, on a touch edition only (its section shows only there).
+      ...($("dev-touch").hidden ? {} : { touch: {
+        enabled: $("dev-touch-on").checked, character_touch: $("dev-touch-character").checked,
+        spoken_reactions: $("dev-touch-speak").checked, reaction_cooldown: Number($("dev-touch-wait").value),
+        effects: $("dev-touch-effects").checked, sounds: $("dev-touch-sounds").checked,
+        auto_hide: Number($("dev-touch-hide").value), rotation: Number($("dev-touch-rotation").value) } }),
     });
     const family = $("dev-family").checked;
     if (family !== !!(state.settings.family_safe || {}).on) {

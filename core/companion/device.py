@@ -26,6 +26,7 @@ from .overlays import CAPTION, CLOCK, HEARD, HINT, Overlays
 from .providers import ProviderError
 from .stage_link import StageLink
 from .store import Store, redact, write_atomic
+from .touch import Touch, edition_from_environment
 
 log = logging.getLogger("companion")
 
@@ -93,11 +94,14 @@ FOLLOW_UP_WINDOW = 10.0
 
 
 # What the settings page shows of the stage's heartbeat.
-ANIMATION_FIELDS = ("fps", "state", "mood", "playing", "channels", "budget", "drives", "update_ms", "draw_ms")
+ANIMATION_FIELDS = ("fps", "state", "mood", "playing", "channels", "budget", "drives", "update_ms", "draw_ms",
+                    "touch")
+# What the touch edition's controls show (touch/ui.py): drawn again when one of these is told.
+TOUCH_SHOWS = ("state", "timer", "microphone", "character", "device")
 
 class Device:
     def __init__(self, data_dir, stage_socket=None, speaker=None, microphone=None, stage=None,
-                 provider_factory=None, wifi=None, restart=None, run=None):
+                 provider_factory=None, wifi=None, restart=None, run=None, touch=None):
         self.data_dir = data_dir
         self.store = Store(os.path.join(data_dir, "config"))
         self.characters = Characters(os.path.join(data_dir, "characters"))
@@ -168,6 +172,10 @@ class Device:
         self.wake_error = ""
         self._wake_session = False          # listening because of the wake word (follow-ups, then stop)
         self._strip_wake = False            # the next utterance starts with the wake words
+        self.screen_by_hand = False         # put to sleep from the touch screen: it stays so until someone is there
+        # The touch edition (docs/39-touch-edition.md): None on a device without a touch screen. `touch` True or
+        # False says which this is; None, the environment does (COMPANION_TOUCH).
+        self.touch = Touch(self) if (edition_from_environment() if touch is None else touch) else None
 
     # ----- events for the console
     def emit(self, kind, data=None):
@@ -179,6 +187,11 @@ class Device:
         for queue in list(self.subscribers):
             if queue.qsize() < 500:
                 queue.put_nowait(event)
+        if kind in TOUCH_SHOWS and getattr(self, "touch", None) is not None:
+            try:
+                self.touch.state_changed()
+            except Exception:
+                log.exception("the touch controls could not be drawn")
 
     def publish(self, kind, data=None):
         """A live event for open settings pages that is not kept in the log (frequent ones)."""
@@ -230,6 +243,11 @@ class Device:
                 self.clock_step()
             except Exception:
                 log.exception("the clock could not be shown")
+        if self.touch is not None:
+            try:
+                self.touch.stage_event(event)
+            except Exception:
+                log.exception("a touch could not be handled")
 
     def tell_the_time(self):
         """Tell the stage the local time of day (the character is sleepy at night)."""
@@ -577,6 +595,9 @@ class Device:
             os.remove(tmp)
         os.symlink(target, tmp)
         os.replace(tmp, self.current_puppet)
+        if self.touch is not None:
+            # A setup card on the screen: the touch pill offers Wi-Fi.
+            self.touch.setup_card(os.path.realpath(target) == os.path.realpath(self.card))
 
     def make_conversation(self):
         cid = self.active_id()
@@ -1216,10 +1237,16 @@ class Device:
 
     # ----- the screen at night (docs/28-user-guide.md)
     def activity(self):
-        """Someone is there (the button, speech, the wake word, an alarm): a sleeping screen wakes."""
+        """Someone is there (the button, speech, the wake word, an alarm, a touch): a sleeping screen wakes."""
         self.last_activity = time.time()
+        self.screen_by_hand = False
         if self.screen_mode != "on":
             self.set_screen("on")
+
+    def sleep_screen(self, how="off"):
+        """Put the screen to sleep now (the touch screen's Sleep): dim or dark until someone is there."""
+        self.screen_by_hand = True
+        self.set_screen(how if how in ("dim", "off") else "off")
 
     def set_screen(self, mode):
         """Light the screen, dim it or darken it: the stage draws a veil, and the backlight follows where
@@ -1229,10 +1256,14 @@ class Device:
         brightness = float(self.store.settings().get("screen", {}).get("brightness", 100)) / 100.0
         self.backlight.set({"on": brightness, "dim": DIM_BACKLIGHT, "off": 0.0}[mode])
         self.emit("screen", {"screen": mode})
+        if self.touch is not None:
+            self.touch.screen_changed(mode)
 
     def screen_step(self, now=None):
         """Sleep in the screen's hours once nothing has happened for a while; otherwise stay lit."""
         now = now or time.time()
+        if self.screen_by_hand and self.screen_mode != "on":
+            return self.screen_mode            # put to sleep from the touch screen: until someone is there
         opts = self.store.settings().get("screen", {})
         want = "on"
         if opts.get("sleep") and within_hours(now, opts.get("sleep_from", 23), opts.get("sleep_to", 7)):
@@ -1274,6 +1305,8 @@ class Device:
             self._weather_step(needed=True)
         if any(old.get(k) != new.get(k) for k in ("special_days", "owner", "background")):
             self.show_background()
+        if self.touch is not None:
+            self.touch.settings_changed(old, new)
 
     # ----- timers and alarms
     def action(self, action):
@@ -1590,6 +1623,9 @@ class Device:
                           "ready": self._wake is not None, "error": self.wake_error},
             # timedatectl needs systemd running (true on the device, not in every test machine)
             "can_set_timezone": shutil.which("timedatectl") is not None and os.path.isdir("/run/systemd/system"),
+            # The touch edition's state (None on a device without a touch screen: the settings page then shows
+            # no touch settings).
+            "touch": self.touch.status() if self.touch is not None else None,
         }
 
     def start(self):

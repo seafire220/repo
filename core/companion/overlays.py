@@ -17,7 +17,13 @@ from .store import write_atomic
 
 # Slots, and where each sits on the screen.
 CAPTION, HEARD, MIC, HINT, CLOCK = "caption", "heard", "mic-off", "hint", "clock"
-ANCHORS = {CAPTION: "bottom", HEARD: "top", MIC: "top_right", HINT: "center", CLOCK: "top_left"}
+# The touch edition's controls (touch/ui.py): the pill, the dock and the sheets.
+TOUCH_PILL, TOUCH_DOCK, TOUCH_SHEET = "touch-pill", "touch-dock", "touch-sheet"
+ANCHORS = {CAPTION: "bottom", HEARD: "top", MIC: "top_right", HINT: "center", CLOCK: "top_left",
+           TOUCH_PILL: "bottom", TOUCH_DOCK: "bottom", TOUCH_SHEET: "bottom"}
+# Which slot shows over which (stage/src/overlay.rs draws by layer; 0 unless given): the controls' pill under
+# the captions, the dock and sheets over them, hints over everything.
+LAYERS = {TOUCH_PILL: 10, CAPTION: 20, HEARD: 20, MIC: 25, TOUCH_DOCK: 30, TOUCH_SHEET: 40, HINT: 50}
 LINES_PER_PAGE = 3
 CHARS_PER_SECOND = 14.0       # how fast the device's voices speak, roughly, at speed 1
 CAPTION_LINGER = 3.0          # seconds a caption stays after the character stops talking
@@ -276,16 +282,29 @@ class Overlays:
         self._pages = None                 # the caption's later pages, waiting their turn
         self._pages_end = 0.0              # when the last of them shows (the event loop's time)
         self._hide = {}                    # slot: a pending hide
+        self.on_caption_change = None      # told True or False as a caption shows or goes (the touch pill)
 
-    def show(self, slot, png, keep_hide=False):
-        """Show a picture in a slot. A pending hide of the slot is cancelled, unless `keep_hide`."""
+    def show(self, slot, png, keep_hide=False, anchor=None, layer=None, slide=None, scrim=None):
+        """Show a picture in a slot. A pending hide of the slot is cancelled, unless `keep_hide`. `anchor`,
+        `layer`, `slide` and `scrim` (the touch edition's controls) are as overlay.rs takes them."""
         os.makedirs(self.folder, exist_ok=True)
+        captioned = CAPTION in self.shown
         name = "%s-%d.png" % (slot, next(self._names))
         write_atomic(os.path.join(self.folder, name), png)
         if not keep_hide:
             self._cancel_hide(slot)
         self.shown[slot] = name
-        sent = self.stage.send({"overlay": {"slot": slot, "image": name, "anchor": ANCHORS.get(slot, "center")}})
+        command = {"slot": slot, "image": name, "anchor": anchor or ANCHORS.get(slot, "center")}
+        layer = LAYERS.get(slot, 0) if layer is None else int(layer)
+        if layer:
+            command["layer"] = layer
+        if slide and slide != "none":
+            command["slide"] = slide
+        if scrim:
+            command["scrim"] = round(min(0.85, max(0.0, float(scrim))), 3)
+        sent = self.stage.send({"overlay": command})
+        if slot == CAPTION and not captioned and self.on_caption_change:
+            self.on_caption_change(True)
         # The stage reads a picture when it takes the command; the two latest are kept for it.
         kept = self._kept.setdefault(slot, [])
         kept.append(name)
@@ -309,6 +328,8 @@ class Overlays:
             self._stop_pages()
         if self.shown.pop(slot, None) is not None:
             self.stage.send({"overlay": {"slot": slot, "image": None}})
+            if slot == CAPTION and self.on_caption_change:
+                self.on_caption_change(False)
 
     def clear(self):
         for slot in list(self.shown):

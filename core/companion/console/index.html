@@ -578,6 +578,27 @@
       to <input type="number" id="dev-sleep-to" min="0" max="23" step="1"> o'clock while nobody is talking to it (the
       button, its name or an alarm lights it again)</label>
     <label id="dev-brightness-row" hidden>Screen brightness <input type="range" id="dev-brightness" min="10" max="100" step="5"></label>
+    <div id="dev-touch" hidden>
+      <h3>Touch screen</h3>
+      <p class="muted">This device has a touch screen. Tap the small bar at the bottom of the screen (or swipe up from
+        the bottom) for its controls; swipe down from the top for timers, and in from the left for things to say.</p>
+      <label><input type="checkbox" id="dev-touch-on"> Touch on: the controls on the screen, and the character
+        reacting to touch</label>
+      <label><input type="checkbox" id="dev-touch-character"> The character reacts to pats on the head, strokes,
+        pokes and taps, and its eyes follow your finger</label>
+      <label><input type="checkbox" id="dev-touch-speak"> …and now and then says a few words about it (uses the AI
+        service; at most every <input type="number" id="dev-touch-wait" min="5" max="600" step="5"> seconds)</label>
+      <label><input type="checkbox" id="dev-touch-effects"> Ripples, hearts and sparkles where the screen is
+        touched, and a light along the bottom while it listens</label>
+      <label><input type="checkbox" id="dev-touch-sounds"> Short sounds for the controls and touches</label>
+      <label>Close the controls after <input type="number" id="dev-touch-hide" min="3" max="60" step="1"> seconds
+        untouched</label>
+      <label>Touch panel turned against the screen <select id="dev-touch-rotation">
+        <option value="0">no (nearly every screen)</option><option value="90">a quarter turn clockwise</option>
+        <option value="180">upside down</option><option value="270">a quarter turn anticlockwise</option></select>
+        (only if touches land in the wrong place)</label>
+      <p class="muted" id="dev-touch-bond"></p>
+    </div>
     <label><input type="checkbox" id="dev-family"> Family-safe: every reply suitable for children, whatever the
       character's description says</label>
     <label id="dev-family-pw-row" hidden>To turn family-safe mode off, the settings-page password

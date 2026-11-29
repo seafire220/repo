@@ -42,9 +42,10 @@ pub fn take_in(b: &mut Option<[f32; 4]>, x: f32, y: f32) {
 
 impl PuppetInfo {
 	/// The head, the face and the body, in puppet units (y down): from the model's own hit areas where it has
-	/// them; else the head from the face (as Character Studio's characters have one: the face's width 2.6 times
-	/// over, a little above its middle, as the tools frame a head); else the top fifth of the figure, with the
-	/// face as the head's lower part. None without a size.
+	/// them; else the head from the face (as Character Studio's characters have one): the face with the hair
+	/// round it, half the face's width to each side and three quarters of its height above (no higher than the
+	/// figure), down to just below the chin; else the top fifth of the figure, with the face as the head's lower
+	/// part. None without a size.
 	pub fn touch_boxes(&self) -> Option<([f32; 4], [f32; 4], [f32; 4])> {
 		let [x0, y0, x1, y1] = self.bounds?;
 		if x1 <= x0 || y1 <= y0 {
@@ -53,9 +54,8 @@ impl PuppetInfo {
 		let head = if let Some(h) = self.head_area {
 			h
 		} else if let Some([fx0, fy0, fx1, fy1]) = self.face {
-			let size = (fx1 - fx0).max(fy1 - fy0) * 2.6;
-			let (cx, cy) = ((fx0 + fx1) * 0.5, (fy0 + fy1) * 0.5 - 0.1 * size);
-			[cx - size * 0.5, (cy - size * 0.5).max(y0), cx + size * 0.5, cy + size * 0.5]
+			let (w, h) = (fx1 - fx0, fy1 - fy0);
+			[fx0 - 0.5 * w, (fy0 - 0.75 * h).max(y0), fx1 + 0.5 * w, fy1 + 0.1 * h]
 		} else {
 			let size = (y1 - y0) * 0.2;
 			let cx = (x0 + x1) * 0.5;
@@ -224,6 +224,12 @@ mod tests {
 		assert!(face[1] > head[1] && face[3] == head[3], "the face is the head's lower part");
 		assert!(body[1] == head[3] && body[3] == 32.0);
 		assert!(unsupported_node_types(&info).is_empty());
+		// With a face: the hair round it, the figure's top at most, and the body below.
+		let with_face = PuppetInfo { face: Some([8.0, 14.0, 12.0, 18.0]), ..info.clone() };
+		let (head, face, body) = with_face.touch_boxes().unwrap();
+		assert_eq!(head, [6.0, 12.0, 14.0, 18.4], "half a face to each side; three quarters above, but not past the top");
+		assert_eq!(face, [8.0, 14.0, 12.0, 18.0]);
+		assert_eq!(body[1], 18.4);
 	}
 
 	#[test]

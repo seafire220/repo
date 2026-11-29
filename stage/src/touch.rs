@@ -103,10 +103,12 @@ impl Default for Regions {
 }
 
 impl Regions {
-	/// The zone a point is in. The face is inside the head's box (the head's box takes in the hair).
+	/// The zone a point is in. The face is inside the head's box (the head's box takes in the hair); the top
+	/// fifth of the face (the hairline) is the head's, so a character whose head reaches the top of the screen
+	/// can still be patted.
 	pub fn zone(&self, x: f32, y: f32) -> Zone {
 		if in_rect(x, y, self.face) {
-			Zone::Face
+			if y < self.face[1] + 0.2 * (self.face[3] - self.face[1]) { Zone::Head } else { Zone::Face }
 		} else if in_rect(x, y, self.head) {
 			Zone::Head
 		} else if in_rect(x, y, self.body) {
@@ -132,6 +134,12 @@ impl Regions {
 			face,
 			body: place(body),
 		}
+	}
+
+	/// Kept on the screen: a box past an edge (a body below the bottom of a close shot) ends at the edge.
+	pub fn clamped(self) -> Self {
+		let c = |r: Rect| -> Rect { [r[0].clamp(0.0, 1.0), r[1].clamp(0.0, 1.0), r[2].clamp(0.0, 1.0), r[3].clamp(0.0, 1.0)] };
+		Self { head: c(self.head), face: c(self.face), body: c(self.body), eyes: self.eyes }
 	}
 
 	pub fn json(&self) -> Value {
@@ -911,6 +919,7 @@ mod tests {
 		assert_eq!(r.zone(0.5, 0.3), Zone::Face);
 		assert_eq!(r.zone(0.5, 0.7), Zone::Body);
 		assert_eq!(r.zone(0.05, 0.4), Zone::Background);
+		assert_eq!(r.zone(0.5, 0.19), Zone::Head, "the hairline");
 		// A character standing to the right and small: its own boxes, through its camera.
 		let boxes = ([300.0, 100.0, 500.0, 300.0], [340.0, 180.0, 460.0, 300.0], [250.0, 300.0, 550.0, 900.0]);
 		let placed = Regions::from_boxes(boxes, (200.0, 500.0), 0.5, 1000.0, 1000.0);

@@ -54,6 +54,12 @@ DEFAULT_SETTINGS = {
     # Saying the character's name starts listening, as the button does; `phrase` "" means "hey" and
     # its name; `sensitivity` "low", "normal" or "high".
     "wake_word": {"on": False, "phrase": "", "sensitivity": "normal"},
+    # The touch edition (docs/39-touch-edition.md; nothing here matters on a device without a touch screen):
+    # touch on, the character reacting to touch, a few spoken words now and then (at most every
+    # `reaction_cooldown` seconds), effects where the screen is touched, short sounds, how long the dock stays
+    # open untouched (seconds), and a touch panel's turn against its screen (degrees; 0 for nearly all).
+    "touch": {"enabled": True, "character_touch": True, "spoken_reactions": True, "reaction_cooldown": 25,
+              "effects": True, "sounds": True, "auto_hide": 8, "rotation": 0},
     # Moving the character live with a phone (docs/26-animation-director.md, "Live from a phone"). The live
     # camera in a phone's browser needs the device's own HTTPS, which phones warn about once, so it is off
     # unless the owner turns it on. A face-tracking app is reached at the phone's address. `mirror`: the
@@ -239,8 +245,15 @@ def _check_choices(changes):
                         ("family_safe", "on"), ("wake_word", "on"), ("live", "camera"), ("live", "mirror"),
                         ("live", "flip"), ("background", "parallax"), ("speak_first", "morning"),
                         ("alarms", "repeat"), ("special_days", "on"), ("special_days", "holidays"),
-                        ("special_days", "festive"), ("clock", "weather")):
+                        ("special_days", "festive"), ("clock", "weather"), ("touch", "enabled"),
+                        ("touch", "character_touch"), ("touch", "spoken_reactions"), ("touch", "effects"),
+                        ("touch", "sounds")):
         switch(group, name)
+    number("touch", "reaction_cooldown", 5, 600)
+    number("touch", "auto_hide", 3, 60)
+    rotation = (changes.get("touch") or {}).get("rotation")
+    if rotation is not None and (isinstance(rotation, bool) or rotation not in (0, 90, 180, 270)):
+        raise ValueError("touch.rotation must be 0, 90, 180 or 270")
     number("background", "dim", 0, 0.8)
     number("background", "every", 1, 240)
     choice("weather", "units", ("auto", "celsius", "fahrenheit"))

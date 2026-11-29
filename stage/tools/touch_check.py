@@ -138,7 +138,13 @@ def run(model, size, env):
             checks["touch turns on"] = bool(config and config.get("enabled"))
             # The zones once the character has settled (and its 3D camera has framed it).
             time.sleep(2.0)
-            regions = stage.regions() or (config or {}).get("regions")
+            beats = [e for e in stage.collect(1.3) if e.get("event") == "heartbeat" and e.get("touch")]
+            regions = beats[-1]["touch"]["regions"] if beats else (config or {}).get("regions")
+            # The stage's touch clock moves at most a tenth of a second a frame, so on a slow machine (software
+            # drawing, several stages at once) everything is waited for longer.
+            fps = max(1.0, float(beats[-1].get("fps") or 30.0)) if beats else 30.0
+            pace = min(5.0, max(1.0, 12.0 / fps))
+            notes["fps"] = fps
             notes["regions"] = regions
             head, face, body, eyes = regions["head"], regions["face"], regions["body"], regions["eyes"]
 
@@ -181,7 +187,7 @@ def run(model, size, env):
                 beside = None
 
             def touched(kind, zone, reaction):
-                events = stage.collect(2.2)
+                events = stage.collect(2.2 * pace)
                 touch = [e for e in events if e.get("event") == "touch"]
                 played = [e.get("name") for e in events if e.get("event") == "gesture" and e.get("cause") == "touch"]
                 ok = any(e.get("kind") == kind and e.get("zone") == zone for e in touch)
@@ -210,7 +216,7 @@ def run(model, size, env):
             stage.tap(face_pt[0] + 0.005, face_pt[1])
             checks["a double tap giggles"], notes["double_tap"] = touched("double_tap", "face", "poke_giggle")
             stage.finger([("down", *body_pt)])
-            time.sleep(0.9)
+            time.sleep(max(0.9, 7.0 / fps))
             stage.finger([("up", *body_pt)])
             checks["a long press"], notes["long_press"] = touched("long_press", "body", None)
 
@@ -220,7 +226,7 @@ def run(model, size, env):
             stage.finger([("down", cx + 0.05, cy)], finger=2)
             stage.finger([("move", cx + 0.1, cy), ("move", cx + 0.17, cy), ("up", cx + 0.17, cy)], finger=2)
             stage.finger([("up", cx - 0.05, cy)], finger=1)
-            pinch = stage.wait_for("touch_pinch", timeout=2)
+            pinch = stage.wait_for("touch_pinch", timeout=2 * pace)
             checks["a pinch"] = bool(pinch and pinch.get("dir") == "out")
             stage.finger([("down", cx + 0.1, cy - 0.03)], finger=3)
             stage.finger([("down", cx + 0.12, cy + 0.03)], finger=4)
@@ -229,28 +235,32 @@ def run(model, size, env):
                 stage.finger([("move", cx + 0.12 - 0.05 * step, cy + 0.03)], finger=4, gap=0.01)
             stage.finger([("up", cx - 0.1, cy - 0.03)], finger=3)
             stage.finger([("up", cx - 0.08, cy + 0.03)], finger=4)
-            swipe = stage.wait_for("touch_swipe2", timeout=2)
+            swipe = stage.wait_for("touch_swipe2", timeout=2 * pace)
             checks["a two-finger swipe"] = bool(swipe and swipe.get("dir") == "left")
-            stage.collect(1.5)
+            stage.collect(1.5 * pace)
 
             # Nearer, and back.
             stage.send({"shot": "bust"})
             shot = stage.wait_for("shot", timeout=5)
-            time.sleep(1.0)
-            near = (stage.regions() or {"head": head})["head"]
+            time.sleep(1.0 * pace)
+            near = (stage.regions(1.3 * pace) or {"head": head})["head"]
             notes["bust_head"] = near
             grow = (near[3] - near[1]) / max(1e-6, head[3] - head[1])
             notes["bust_growth"] = round(grow, 2)
-            checks["the bust shot brings the head closer"] = bool(shot) and grow > 1.15
+            # A character drawn close already (its head nearly as wide as the screen) has nowhere nearer to go.
+            close_already = head[2] - head[0] >= 0.45
+            notes["close_already"] = close_already
+            closer = grow > 1.15 or (close_already and grow > 0.97)
+            checks["the bust shot brings the head closer"] = bool(shot) and closer
             stage.send({"shot": "full"})
-            time.sleep(2.0)
+            time.sleep(2.0 * pace)
 
             # A dimmed screen lights at a touch, and that touch does nothing else.
             stage.send({"screen": "dim"})
             stage.wait_for("screen", timeout=5, where=lambda e: e.get("screen") == "dim")
-            time.sleep(0.5)
+            time.sleep(0.5 * pace)
             stage.tap(*face_pt)
-            events = stage.collect(1.5)
+            events = stage.collect(1.5 * pace)
             woke = any(e.get("event") == "touch_wake" for e in events)
             lit = any(e.get("event") == "screen" and e.get("screen") == "on" for e in events)
             poked = any(e.get("event") == "touch" for e in events)

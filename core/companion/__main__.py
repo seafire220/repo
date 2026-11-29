@@ -215,6 +215,10 @@ def main():
     parser.add_argument("--remote-keys", action="store_true",
                         default=os.environ.get("COMPANION_REMOTE_KEYS", "").lower() in ("1", "yes", "on", "true"),
                         help="a remote's volume keys change the volume, and its mute key turns the microphone off or on")
+    parser.add_argument("--touch", action="store_true",
+                        default=os.environ.get("COMPANION_TOUCH", "").strip().lower() in ("1", "on", "yes", "true"),
+                        help="a touch edition: controls on the screen and the character reacting to touch "
+                             "(COMPANION_TOUCH=on; docs/39-touch-edition.md)")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -226,7 +230,8 @@ def main():
         from .network import WiFi
         import shutil
         wifi = WiFi() if shutil.which("nmcli") else None
-        device = Device(args.data, stage_socket=args.stage_socket, speaker=speaker, microphone=microphone, wifi=wifi)
+        device = Device(args.data, stage_socket=args.stage_socket, speaker=speaker, microphone=microphone, wifi=wifi,
+                        touch=args.touch)
         device.tls_port = args.tls_port or None     # web.py: the live camera's HTTPS
         device.web_host = args.host
         device.updates = not args.no_updates
