@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Touch a character on the real stage with pretend fingers, and check what it does (the touch edition).
 
-    python3 stage/tools/touch_check.py MODEL OUT.json [--size 720x1280] [--name NAME]
+    python3 stage/tools/touch_check.py MODEL OUT.json [--size 720x1280] [--name NAME] [--stage-option OPTION ...]
 
 MODEL is what the stage plays: a Live2D-format model (.model3.json), an Inochi2D puppet (.inp) or a VRM
 avatar (.vrm). The stage runs under Xvfb, touch is turned on, and then, as a finger would:
@@ -38,9 +38,9 @@ BACKGROUND = (0x10, 0x10, 0x14)
 class Stage:
     """The stage, with commands in on standard input and events out on standard output."""
 
-    def __init__(self, model, size, env, capture_dir):
+    def __init__(self, model, size, env, capture_dir, options=()):
         cmd = [STAGE, model, "--size", "%dx%d" % size, "--gl", "es", "--background", "101014",
-               "--capture-dir", capture_dir, "--capture-at", "2.5"]
+               "--capture-dir", capture_dir, "--capture-at", "2.5"] + list(options)
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      env=env, text=True, bufsize=1)
         self.events = queue.Queue()
@@ -124,10 +124,10 @@ def coverage(picture, r):
     return 1.0 - near / len(pixels)
 
 
-def run(model, size, env):
+def run(model, size, env, options=()):
     checks, notes = {}, {}
     with tempfile.TemporaryDirectory() as cap:
-        stage = Stage(model, size, env, cap)
+        stage = Stage(model, size, env, cap, options)
         try:
             ready = stage.wait_for("ready", timeout=60)
             if not ready:
@@ -280,13 +280,15 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--size", default="720x1280")
     parser.add_argument("--name", default=None)
+    parser.add_argument("--stage-option", action="append", default=[],
+                        help="passed on to the stage (e.g. --stage-option=--vrm-animation --stage-option=full)")
     args = parser.parse_args()
     size = tuple(int(v) for v in args.size.lower().split("x"))
     xvfb = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "%dx%dx24" % (max(size) + 64, max(size) + 64)],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:
         env = dict(os.environ, DISPLAY=":" + xvfb.stdout.readline().strip(), LIBGL_ALWAYS_SOFTWARE="1")
-        checks, notes, log = run(args.model, size, env)
+        checks, notes, log = run(args.model, size, env, args.stage_option)
     finally:
         xvfb.terminate()
     name = args.name or os.path.basename(args.model)

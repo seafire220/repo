@@ -169,7 +169,8 @@ Notes:
   720×1280 and a wide 1024×600 screen, plus two more avatars tall: **all 19 checks passed on every one of the 54
   runs**, after three fixes the first run found (below). The face's box was 79–100% the character in every run,
   the head's 47–89% (it takes in the hair, so some background beside it is expected). The close-up brought the
-  head 1.2 to 4 times nearer; on the characters already drawn close it has least room to go.
+  head 1.2 to 4 times nearer; on the characters already drawn close it has least room to go. Two avatars again in
+  full-body animation (`--stage-option=--vrm-animation --stage-option=full`): all 19 too, every reaction played.
 - **Core:** `core/tests/test_touch.py` (31): only a touch edition turns touch on; every control; reactions and their
   limits; closeness; treats; pinching for 2D and 3D; the next character; the night screen, alarms and captions with
   touch; settings; and every place to touch where it was drawn, on seven screen sizes.
