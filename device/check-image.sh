@@ -161,14 +161,6 @@ for f in initramfs_2712 initramfs8; do
     check "whole-system updates: the start-up system $f carries them" sh -c "mcopy -n -i '$IMG@@$BOOT_START' '::$f' '$WORK/startup/$f' && python3 '$HERE/system-update/check-startup.py' --contents '$WORK/startup/$f'"
 done
 check "one-off steps: the device has a record of them" test -f "$ROOT/etc/companion/steps-done"
-if [ "$(uname -m)" = aarch64 ] || [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-    STORE_ARG=()
-    [ "$PARTS" -ge 3 ] && STORE_ARG=(--data)
-    check "whole-system updates: the start-up system puts a system in, and back after three failed starts" \
-        python3 "$HERE/system-update/check-startup.py" "$WORK/startup/initramfs_2712" "${STORE_ARG[@]}"
-else
-    echo "(skipped: running the start-up system's programs needs 64-bit ARM emulation, qemu-user-static)"
-fi
 if [ "$PARTS" -ge 3 ]; then
     fstab="$ROOT/etc/fstab"
     check "power cuts: the system partition is read-only" sh -c "grep -E '^[^#]+ +/ +ext4 +[^ ]*\\bro\\b' '$fstab' && mtype -i '$IMG@@$BOOT_START' ::cmdline.txt | grep -qw ro"
@@ -178,6 +170,20 @@ if [ "$PARTS" -ge 3 ]; then
     check "power cuts: Raspberry Pi OS's own first-start resize is off" sh -c "! mtype -i '$IMG@@$BOOT_START' ::cmdline.txt | grep -qw resize && [ \"\$(readlink '$ROOT/etc/systemd/system/rpi-resize.service')\" = /dev/null ]"
     check "power cuts: logs in memory, name servers in /run, time zone on the data partition" sh -c "grep -q 'Storage=volatile' '$ROOT'/etc/systemd/journald.conf.d/zz-companion-readonly.conf && [ \"\$(readlink '$ROOT/etc/resolv.conf')\" = /run/NetworkManager/resolv.conf ] && [ \"\$(readlink '$ROOT/etc/localtime')\" = /data/system/time/localtime ] && test -L '$WORK/data/system/time/localtime'"
     check "power cuts: the models the device comes with are on the read-only system" test -s "$ROOT/opt/companion/models/stt/encode.int8.onnx"
+fi
+
+# Last, once the card's own data partition is put away: the stand-in one this check makes has the same name,
+# which the start-up system looks for.
+if [ "$(uname -m)" = aarch64 ] || [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+    if [ -n "$DLOOP" ]; then
+        umount "$WORK/data" && losetup -d "$DLOOP" && DLOOP=""
+    fi
+    STORE_ARG=()
+    [ "$PARTS" -ge 3 ] && STORE_ARG=(--data)
+    check "whole-system updates: the start-up system puts a system in, and back after three failed starts" \
+        python3 "$HERE/system-update/check-startup.py" "$WORK/startup/initramfs_2712" "${STORE_ARG[@]}"
+else
+    echo "(skipped: running the start-up system's programs needs 64-bit ARM emulation, qemu-user-static)"
 fi
 
 echo

@@ -1328,7 +1328,9 @@ def system_after_boot():
     if state is None:
         if trigger_in_config():                       # the power went between the two: nothing waits
             clear_trigger(store)
-        _remove(os.path.join(store, "incoming.update"))
+        for name in ("incoming.update", "incoming.update.part", "incoming-system.update",
+                     "incoming-system.update.part"):            # an update taken in when the power went
+            _remove(os.path.join(store, name))
         return None
     info = read_info(store)
     kind, version = info.get("kind", "system"), state["VERSION"] or info.get("version", "")
@@ -1364,8 +1366,9 @@ def system_after_boot():
     if current == "done":
         old = info.get("previous_release") or ""
         if kind == "packages" and old and os.path.isdir(old):
-            link(os.path.join(APP, "previous"), os.path.relpath(old, APP))
-            prune([release_of("current"), old])
+            with system_writable():                   # the system partition is read-only again after a start
+                link(os.path.join(APP, "previous"), os.path.relpath(old, APP))
+                prune([release_of("current"), old])
         note = ""
         if kind == "system":
             running = os.uname().release
