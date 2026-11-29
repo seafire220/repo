@@ -56,7 +56,9 @@ updates (`release.py`) carry the same parts.
    [`seafire220/update-repo-tv`](https://github.com/seafire220/update-repo-tv) (built by *Make a TV box
    update*); each kind refuses the other's updates. An update can also bring operating-system packages or
    replace the whole system over Wi-Fi, with a copy of the old one kept to go back to if the new one does not
-   start ([docs/32-updates.md](docs/32-updates.md), "Whole-system updates").
+   start ([docs/32-updates.md](docs/32-updates.md), "Whole-system updates"). To release one: build it with
+   the workflow, then on your laptop `python3 device/release.py publish <the run's link>` signs it and puts
+   it in the right update repository ("Releasing an update").
 
 The image's release also gets the source code of every operating-system package in it, which the
 GNU GPL and LGPL require to be offered with the device. The device's notice sends owners there, so

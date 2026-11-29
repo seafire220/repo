@@ -107,21 +107,52 @@ Nothing here needs OpenSSL: the tool signs in plain Python (`device/ed25519.py`)
 
 ## Releasing an update
 
-The update is built on GitHub, and signed on your computer, so the private key never leaves it.
+Every update goes the same way, whatever it changes. The update repositories are where devices look: each
+kind of device only ever looks in its own, and refuses the other kind's updates even if they reach it.
 
-1. **Build it.** On GitHub, in the project repository: **Actions → Make an update → Run workflow**. Give the version, newer than the last (dates work well: `2026.12.1`; a second one that day is `2026.12.1.2`), and what changed. The workflow (`.github/workflows/make-update.yml`) runs every test, builds the screen program for the Pi, and makes `companion-2026.12.1.unsigned.update`. About fifteen minutes.
-2. **Download it.** On the finished run's page, under *Artifacts*, download `companion-2026.12.1-unsigned` and unzip it. It also holds the screen program on its own (`stage-aarch64`), for building device images.
-3. **Sign it**, in Terminal, in the project folder:
+```
+1. The change          2. Build it (GitHub)              3. Publish it (your laptop)          4. The devices
+code in this      ──▶  Actions → Make an update     ──▶  python3 device/release.py      ──▶  find it within half a day,
+repository, pushed     (or Make a TV box update)        publish <the run's link>             install it at night (or at once,
+to main                → unsigned update, ~15 min       downloads, checks, signs, releases   from their settings page)
+```
+
+1. **The change.** The fix or improvement goes into this repository and is pushed to `main` (when Claude
+   works on it, Claude does this and runs the tests).
+2. **Build it.** On GitHub: **Actions → Make an update** (Raspberry Pi devices) or **Make a TV box update**
+   (TV boxes) **→ Run workflow**. Give the version, newer than the last (dates work well: `2026.12.1`; a
+   second one that day is `2026.12.1.2`), and what changed, as buyers will read it. The other two boxes stay
+   empty unless the change needs operating-system packages (below). The workflow runs every test, builds the
+   screen program, and makes `companion-2026.12.1.unsigned.update`. About fifteen minutes. Claude can start
+   this for you and give you the run's link. A change for both kinds is built twice, once by each workflow.
+3. **Publish it**, in Terminal, in the project folder on your laptop, with the run's link:
 
    ```bash
-   python3 device/release.py sign ~/Downloads/companion-2026.12.1-unsigned/companion-2026.12.1.unsigned.update
+   python3 device/release.py publish https://github.com/seafire220/repo/actions/runs/123456789
    ```
 
-   It shows the version, notes and size, checks the update carries your public key and the update address (so devices can still update after installing it), and writes `companion-2026.12.1.update` and `latest.json` next to it.
-4. **Try it** on your own device first: **Device → Software → choose an update file**.
-5. **Publish it.** In [seafire220/update-repo](https://github.com/seafire220/update-repo): **Releases → Draft a new release**, tag `v2026.12.1`, attach both files, **Publish release**. Devices pick it up within half a day, and install it the next night.
+   It downloads the update the run made, checks it (it carries your key and its update address, so devices
+   can go on updating), signs it with your key, says what it is about to do, and on your **y** creates the
+   release `v2026.12.1` in the right update repository: [seafire220/update-repo](https://github.com/seafire220/update-repo)
+   for a Pi update, [seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) for a TV box update.
+   Nothing to type about where it goes: the update knows its kind. The signed files are kept in
+   `dist/published/`.
+   - **To try it first:** add `--draft`. Devices never see a draft. Choose the signed file on your own
+     device's settings page (**Device → Software → choose an update file**), then publish the draft with
+     the `gh release edit ... --draft=false --latest` line it prints (or the draft's **Edit → Publish
+     release** on GitHub).
+   - **Once on each laptop:** it uses GitHub's command-line tool. On a Mac: `brew install gh`, then
+     `gh auth login` and follow its questions (GitHub.com, HTTPS, log in with a browser).
+4. **The devices** look twice a day, at a random minute, and install it at night (2 to 5 am) when nobody is
+   talking to the character. To have one install it now: its settings page, **Device → Software → Check for
+   updates → Install the update**.
 
-Building on your own computer instead also works, if it has a cross-compiler for the Pi (`stage/README.md`):
+**By hand**, without `publish`: download the run's artifact, sign it with `python3 device/release.py sign
+FILE.unsigned.update`, and make a release in the update repository with the two files it writes (tag
+`v<version>`). The result is the same.
+
+Building on your own computer instead of GitHub also works, if it has a cross-compiler for the Pi
+(`stage/README.md`):
 
 ```bash
 python3 device/release.py build --version 2026.12.1 --stage-binary stage/target/aarch64-unknown-linux-gnu/release/stage --notes "Kinder greetings"
@@ -216,25 +247,23 @@ device's start-up system (as a kernel update would) the first time it is needed,
 update. A device whose software is older than that refuses a whole-system update; install the latest ordinary
 update first.
 
-**Releasing one:**
+**Releasing one** goes as any other update, from a different workflow:
 
 1. **Build it.** **Actions → Make a device image** (or **Make a TV box image**) → **Run workflow**, with a
    version newer than any update you have published, and *system_update* ticked. Build it from an ordinary
    image: not the touch edition (one whole-system update serves both editions, since the touch switch is the
    device's own), not an installer card or one with an SSH key (refused). It makes the image as usual, and
    also `companion-<version>-system.unsigned.update` under the run's *Artifacts* (2026.11.29.2: 770 MB for the Pi, 683 MB for a TV box; a few minutes to make).
-2. **Sign it**, on your computer:
+2. **Publish it** from your laptop, with that run's link and what it changes:
 
    ```bash
-   python3 device/release.py sign ~/Downloads/companion-2026.12.5-system-unsigned/companion-2026.12.5-system.unsigned.update --notes "What changed"
+   python3 device/release.py publish https://github.com/seafire220/repo/actions/runs/123456789 --notes "What changed"
    ```
 
-   It reads the whole system as it streams past (under a minute on a laptop), checks it carries your key, the update
-   address and the start-up part (so devices can go on updating), shows the kernels it has, and writes
-   `companion-2026.12.5-system.update` and `latest.json`.
-3. **Try it** on your own device: **Device → Software → choose an update file**.
-4. **Publish it** in the update repository, as for an ordinary update. A GitHub release file can be up to
-   2 GB.
+   It downloads the update (700 to 800 MB), reads the whole system as it streams past (under a minute),
+   checks it carries your key, the update address and the start-up part (so devices can go on updating),
+   shows the kernels it has, signs it, and releases it in the right update repository. `--draft` to try it
+   on your own device first, as for an ordinary update. A GitHub release file can be up to 2 GB.
 
 Devices take whichever update is newest when they look: one that skipped a whole-system update gets the next
 ordinary one instead. If the whole-system update fixed something every device needs, let later updates carry
@@ -242,6 +271,32 @@ that fix too (as packages or a step), or publish the whole-system update again w
 
 On a computer with Linux, `sudo python3 device/release.py build-system --image companion-2026.12.5.img`
 (`--device tvbox` for a box) does step 1 from an image you built yourself.
+
+## When updating over the internet fails
+
+Every kind of update can also be given to a device by hand, and a card can always be written afresh.
+
+**An update file, on the settings page.** **Device → Software → choose an update file** takes any kind of
+update: ordinary, with operating-system packages, or whole-system. It is checked exactly like a downloaded
+one, then **Install the update**. The file comes from the update repository's release page (each release's
+*Assets*: the `.update` file), or from you. The settings page itself can be reached:
+- over the home network, as usual;
+- over the device's own setup network, if it cannot join one (`28-user-guide.md`, "Setting it up");
+- on a Raspberry Pi, over a USB-C cable to a computer, with no network at all: **http://10.12.194.1**
+  (`28-user-guide.md`, "Connecting by USB").
+
+A whole-system update is 700 to 800 MB: the page shows it being sent, then checks it (a minute or two).
+
+**A fresh card, when the device will not start at all.** Write the latest card image to the card again, as
+for a new unit (`29-hardware-setup.md`; a TV box: its card and the toothpick, or the installer card for a box
+that runs from its own memory). This always works, but it starts the device from scratch: its characters,
+memories and settings are on the card. So:
+1. If the settings page still opens, first **Device → Backup → Download a backup**.
+2. Write the card, start it, set it up.
+3. **Device → Backup → Restore from a backup**, then put the AI service keys in again (backups never hold
+   keys, the password or Wi-Fi).
+
+A fresh card made from an older image updates itself to the newest update the night after it is set up.
 
 ## TV boxes: their own updates
 

@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# What release.py builds and signs on a computer (never committed)
+/dist/

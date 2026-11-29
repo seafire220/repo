@@ -630,6 +630,17 @@ The device keeps itself up to date. It looks for updates from its maker twice a 
 - go back to the previous version;
 - install an update file you were sent (for a device without internet).
 
+**If updating over the internet doesn't work** (no internet where the device is, or an update keeps failing):
+- Install the update file by hand: get the `.update` file (from your seller, or their update page), then
+  **Device → Software → choose an update file**, and **Install the update**. Any kind of update works this
+  way, including a whole-system one (several hundred megabytes; the page shows it being sent). The settings
+  page works over your home network, the device's own setup network, or on a Raspberry Pi a USB cable to a
+  computer ("Connecting by USB").
+- If the device won't start at all, write a fresh card with your seller's latest card image (on a computer,
+  with Raspberry Pi Imager: *Choose OS → Use custom*, pick the image, choose the card, and say *No* to
+  customisation), set it up again as in "Setting it up", then **Restore from a backup** (below). This starts
+  the device from scratch, so keep a recent backup.
+
 ## Backup, and help
 
 **Device → Backup → Download a backup** saves every character, with its memory, choices and animations, and the settings, in one file.

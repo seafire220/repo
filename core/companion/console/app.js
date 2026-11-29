@@ -2030,12 +2030,33 @@ for (const id of ["upd-check", "upd-auto"]) {
   $(id).addEventListener("change", () => api("PUT", "/api/update/settings",
     { check: $("upd-check").checked, auto_install: $("upd-auto").checked }).catch((err) => text($("upd-msg"), err.message)));
 }
+// An update file sent with its progress shown: a whole-system update is several hundred megabytes.
+function sendUpdateFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", "/api/update/file");
+    xhr.setRequestHeader("X-Companion", "1");
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.upload.onload = () => onProgress(1);
+    xhr.onerror = () => reject(new Error("the file could not be sent (is the device still reachable?)"));
+    xhr.onload = () => {
+      if (xhr.status === 401) { showLogin(false); reject(new Error("please log in")); return; }
+      let data = xhr.responseText;
+      try { data = JSON.parse(xhr.responseText); } catch (err) { /* plain text */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(typeof data === "string" ? data : JSON.stringify(data)));
+    };
+    xhr.send(file);
+  });
+}
 $("upd-file").addEventListener("change", async () => {
   const file = $("upd-file").files[0];
   if (!file) return;
-  text($("upd-msg"), "Checking the update file…");
+  text($("upd-msg"), "Sending the update file…");
   try {
-    const r = await api("PUT", "/api/update/file", undefined, file);
+    const r = await sendUpdateFile(file, (part) => text($("upd-msg"), part < 1
+      ? "Sending the update file… " + Math.round(part * 100) + "%"
+      : "Checking the update file (a whole-system update takes a minute or two)…"));
     text($("upd-msg"), (r.kind === "system" ? "Whole-system update " : "Version ") + r.version + " checked and ready: press Install the update.");
   } catch (err) { text($("upd-msg"), err.message); }
   $("upd-file").value = "";

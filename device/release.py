@@ -52,6 +52,8 @@ import io
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -643,6 +645,11 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=
     description, and it carries your public key and an update address (or devices would be locked out after
     installing it). Large updates are read as they stream, never all at once. `notes` (what buyers see on the
     settings page) replaces the ones it was built with. Returns the signed update's path."""
+    return _sign(unsigned_path, key, out, public_key, notes)["path"]
+
+
+def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=None, advice=True):
+    """sign(), saying what was signed: {"path", "latest", "version", "notes", "system", "label", "repository"}."""
     seed = read_key(key)
     public = ed25519.public_key(seed)
     try:
@@ -729,8 +736,17 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=
                       ed25519.sign(seed, manifest_bytes))
     _latest(path, version, str(manifest.get("notes") or ""), kind="system" if system else None)
     print("Signed: %s and latest.json in %s" % (os.path.basename(path), out))
-    print("Publish both as a new release of %s (docs/32-updates.md)." % _repository(carried_address))
-    return path
+    if advice:
+        print("Publish both as a new release of %s (docs/32-updates.md), or let `release.py publish` do it next time."
+              % _repository(carried_address))
+    return {"path": path, "latest": os.path.join(out, "latest.json"), "version": version,
+            "notes": str(manifest.get("notes") or ""), "system": system, "label": kind["label"],
+            "repository": _repository(carried_address) if _is_github(carried_address) else ""}
+
+
+def _is_github(url):
+    parts = str(url).split("/")
+    return len(parts) > 4 and parts[2] == "github.com"
 
 
 def _repository(url):
@@ -739,6 +755,116 @@ def _repository(url):
     if len(parts) > 4 and parts[2] == "github.com":
         return parts[3] + "/" + parts[4]
     return "your update repository (%s)" % url
+
+
+# ----- publishing (on your own computer, with GitHub's command-line tool)
+
+def _gh():
+    """GitHub's command-line tool, `gh` (COMPANION_GH stands in for it in tests)."""
+    return shlex.split(os.environ.get("COMPANION_GH", "gh"))
+
+
+def _gh_run(args, capture=True):
+    try:
+        done = subprocess.run(_gh() + list(args), capture_output=capture, text=True, timeout=3600)
+    except FileNotFoundError:
+        raise ReleaseError("publishing needs GitHub's command-line tool: install it (on a Mac: brew install gh), then "
+                           "sign in once with: gh auth login")
+    if done.returncode != 0:
+        raise ReleaseError("gh %s failed: %s" % (" ".join(args[:2]), ((done.stderr or "") if capture else "").strip()[-400:]))
+    return done.stdout if capture else ""
+
+
+def _project_repository():
+    """owner/name of this project on GitHub, from its git remote."""
+    try:
+        url = subprocess.run(["git", "-C", REPO, "remote", "get-url", "origin"], capture_output=True, text=True,
+                             timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        url = ""
+    found = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    return "%s/%s" % found.groups() if found else ""
+
+
+def _run_of(source):
+    """(owner/name, run id) from a workflow run's link, or a run id of this project."""
+    found = re.search(r"github\.com/([^/]+)/([^/]+)/actions/runs/(\d+)", source)
+    if found:
+        return "%s/%s" % found.group(1, 2), found.group(3)
+    if source.isdigit():
+        repository = _project_repository()
+        if not repository:
+            raise ReleaseError("give the run's whole link (https://github.com/.../actions/runs/...)")
+        return repository, source
+    raise ReleaseError("%s is neither an update file nor a workflow run's link" % source)
+
+
+def _download_unsigned(repository, run, folder, artifact=None):
+    """The unsigned update a workflow run made, downloaded into `folder`. Returns its path."""
+    if not artifact:
+        names = _gh_run(["api", "repos/%s/actions/runs/%s/artifacts" % (repository, run), "--jq",
+                         ".artifacts[] | select(.expired | not) | .name"]).split()
+        found = [name for name in names if name.endswith("-unsigned")]
+        if not found:
+            raise ReleaseError("run %s has no unsigned update (is it a finished 'Make an update' run, or an image run "
+                               "with system_update ticked? Artifacts are kept 30 days)" % run)
+        if len(found) > 1:
+            raise ReleaseError("run %s has several updates (%s): choose one with --artifact" % (run, ", ".join(found)))
+        artifact = found[0]
+    print("Downloading %s from run %s..." % (artifact, run))
+    _gh_run(["run", "download", run, "--repo", repository, "--name", artifact, "--dir", folder])
+    updates = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".unsigned.update")]
+    if len(updates) != 1:
+        raise ReleaseError("the artifact %s does not hold one unsigned update" % artifact)
+    return updates[0]
+
+
+def publish(source, key=DEFAULT_KEY, notes=None, draft=False, yes=False, out=None, artifact=None,
+            public_key=PUBLIC_KEY, answer=None):
+    """Make an update reach the devices, from your own computer: download what a workflow run built (or take an
+    unsigned update file), check and sign it with your key, and put it on a release of the update repository
+    its kind of device looks in (or a draft, which devices do not see). Returns the release's tag."""
+    _gh_run(["auth", "status"])
+    folder = tempfile.mkdtemp(prefix="companion-publish-")
+    try:
+        unsigned = source if os.path.isfile(source) else _download_unsigned(*_run_of(source), folder, artifact)
+        signed_folder = out or os.path.join(REPO, "dist", "published")
+        info = _sign(unsigned, key, out=os.path.join(signed_folder, "pending"), public_key=public_key, notes=notes,
+                     advice=False)
+        if not info["repository"]:
+            raise ReleaseError("the update's address is not a GitHub release: publish the two files there yourself")
+        tag = "v" + info["version"]
+        final = os.path.join(signed_folder, "%s-%s" % (info["repository"].replace("/", "-"), tag))
+        if os.path.isdir(final):
+            shutil.rmtree(final)
+        os.replace(os.path.join(signed_folder, "pending"), final)
+        files = [os.path.join(final, os.path.basename(info["path"])), os.path.join(final, "latest.json")]
+        what = "a whole-system update" if info["system"] else "an update"
+        print()
+        if draft:
+            print("Making %s of %s a draft release of %s (devices do not see drafts)." % (what, tag, info["repository"]))
+        else:
+            print("This publishes %s, %s, for %s: every device that looks in %s finds it within half a day and "
+                  "installs it at night (or when someone presses Install)." % (what, tag, info["label"], info["repository"]))
+            if not yes:
+                reply = answer if answer is not None else (input("Publish it now? [y/N] ") if sys.stdin.isatty() else "")
+                if reply.strip().lower() not in ("y", "yes"):
+                    print("Not published. The signed files are in %s; run this again with --draft to try it first, or "
+                          "--yes to publish." % final)
+                    return None
+        title = "%s%s" % (info["version"], " (whole system)" if info["system"] else "")
+        body = (info["notes"] or "Fixes and improvements.") + "\n\nFor %s. Signed with the maker's key; devices check " \
+            "the signature themselves." % info["label"]
+        _gh_run(["release", "create", tag, "--repo", info["repository"], "--title", title, "--notes", body] +
+                (["--draft"] if draft else ["--latest"]) + files)
+        print("Released %s in https://github.com/%s/releases/tag/%s" % (tag, info["repository"], tag))
+        if draft:
+            print("To try it: download %s from the draft (or use %s) and choose it on your own device's settings page "
+                  "(Device -> Software). To publish it after: gh release edit %s --repo %s --draft=false --latest" % (
+                      os.path.basename(info["path"]), files[0], tag, info["repository"]))
+        return tag
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def main(argv=None):
@@ -768,6 +894,14 @@ def main(argv=None):
     b.add_argument("--os-packages", help="a folder of operating-system packages (.deb) for the update to install")
     b.add_argument("--device", choices=sorted(KINDS), default="pi",
                    help="which kind of device the update is for: pi (default) or tvbox")
+    u = sub.add_parser("publish", help="download an update a workflow built, sign it, and release it to the devices")
+    u.add_argument("source", help="the workflow run's link (or an .unsigned.update file)")
+    u.add_argument("--key", default=DEFAULT_KEY)
+    u.add_argument("--notes", help="what changed, as buyers see it (replaces the notes it was built with)")
+    u.add_argument("--draft", action="store_true", help="make a draft release, which devices do not see, to try first")
+    u.add_argument("--yes", action="store_true", help="publish without asking")
+    u.add_argument("--artifact", help="which of the run's updates, if it made more than one")
+    u.add_argument("--out", help="where to keep the signed files (default: dist/published)")
     w = sub.add_parser("build-system", help="make a whole-system update from a device image")
     w.add_argument("--image", help="a card image built by device/build-image.sh or tvbox/build-image.sh (.img or .img.xz)")
     w.add_argument("--tree", help="instead of an image, a folder holding the system")
@@ -788,6 +922,8 @@ def main(argv=None):
             return 0 if check(args.key) else 1
         elif args.command == "sign":
             sign(args.unsigned, args.key, args.out, notes=args.notes)
+        elif args.command == "publish":
+            publish(args.source, args.key, args.notes, args.draft, args.yes, args.out, args.artifact)
         elif args.command == "build-system":
             if bool(args.image) == bool(args.tree):
                 raise ReleaseError("give either --image or --tree")

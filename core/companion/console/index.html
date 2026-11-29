@@ -645,7 +645,9 @@
     <label><input type="checkbox" id="upd-auto"> Install them at night (2 to 5 am), when nobody is talking to the character</label>
     <p class="muted">Updates come from the device's maker, signed so that the device installs nothing else. Characters,
       memories, keys and settings are kept. If an update does not start properly, the device goes back to the version
-      before by itself. Without internet, choose an update file: <input type="file" id="upd-file" accept=".update"></p>
+      before by itself. Without internet, or if updating over the internet keeps failing, choose an update file (any
+      kind, a whole-system update too; this page works over the home network, the device's own setup network, or on
+      a Raspberry Pi a USB cable to a computer): <input type="file" id="upd-file" accept=".update"></p>
     <h3>Backup</h3>
     <p>A backup holds every character with its memory, choices and animations, and the settings: to keep, or to move
       to another device or a bigger card. Keys, the password and Wi-Fi are never in it (put them in again after

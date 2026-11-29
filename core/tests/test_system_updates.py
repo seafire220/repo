@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -605,6 +606,89 @@ class SystemInstallerTest(unittest.TestCase):
         self.assertEqual((code, status["state"]), (0, "installed"), self.output)
         self.assertFalse(os.path.exists(os.path.join(self.store, "previous.tar.xz")))
         self.assertFalse(os.path.exists(self.rebooted))
+
+
+FAKE_GH = """import json, os, shutil, sys
+args = sys.argv[1:]
+with open(os.environ["GH_FAKE_LOG"], "a") as f:
+    f.write(json.dumps(args) + "\\n")
+if args[:2] == ["auth", "status"] or args[:2] == ["release", "create"]:
+    sys.exit(0)
+if args[0] == "api":
+    print("\\n".join(os.environ["GH_FAKE_ARTIFACTS"].split()))
+    sys.exit(0)
+if args[:2] == ["run", "download"]:
+    folder = args[args.index("--dir") + 1]
+    os.makedirs(folder, exist_ok=True)
+    shutil.copy(os.environ["GH_FAKE_UPDATE"], folder)
+    sys.exit(0)
+sys.exit(1)
+"""
+
+
+class PublishTest(unittest.TestCase):
+    """release.py publish: from a workflow run to a release in the devices' own update repository, with GitHub's
+    command-line tool stood in for."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.shop = Workshop(self.dir.name)
+        self.log = os.path.join(self.dir.name, "gh.log")
+        fake = os.path.join(self.dir.name, "gh.py")
+        write(fake, FAKE_GH)
+        self.env = {"COMPANION_GH": "%s %s" % (sys.executable, fake), "GH_FAKE_LOG": self.log}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def calls(self):
+        with open(self.log) as f:
+            return [json.loads(line) for line in f]
+
+    def publish(self, kind="pi", artifacts=None, **kw):
+        unsigned = self.shop.tool.build("2026.12.1", self.shop.stage, None, os.path.join(self.dir.name, "built-" + kind),
+                                        any_arch=True, public_key=self.shop.public, unsigned=True, kind=kind,
+                                        notes="Kinder greetings")
+        env = dict(self.env, GH_FAKE_UPDATE=unsigned,
+                   GH_FAKE_ARTIFACTS=artifacts or os.path.basename(unsigned).replace(".unsigned.update", "-unsigned"))
+        with unittest.mock.patch.dict(os.environ, env):
+            return self.shop.tool.publish("https://github.com/seafire220/repo/actions/runs/4242", self.shop.private,
+                                          out=os.path.join(self.dir.name, "published"), public_key=self.shop.public, **kw)
+
+    def release_call(self):
+        return next((c for c in self.calls() if c[:2] == ["release", "create"]), None)
+
+    def test_an_update_from_a_run_is_signed_and_released_where_its_devices_look(self):
+        self.assertEqual(self.publish(yes=True), "v2026.12.1")
+        download = next(c for c in self.calls() if c[:2] == ["run", "download"])
+        self.assertEqual(download[2:6], ["4242", "--repo", "seafire220/repo", "--name"])
+        call = self.release_call()
+        self.assertEqual(call[2:5], ["v2026.12.1", "--repo", "seafire220/update-repo"])
+        self.assertIn("--latest", call)
+        self.assertIn("Kinder greetings", call[call.index("--notes") + 1])
+        signed, latest = call[-2:]
+        self.assertTrue(signed.endswith("companion-2026.12.1.update") and os.path.isfile(signed))
+        with open(latest) as f:
+            self.assertEqual(json.load(f)["url"], "companion-2026.12.1.update")
+        from companion import updates
+        self.assertEqual(updates.read_update(signed, self.shop.public, installed="2026.11.20")["version"], "2026.12.1")
+
+    def test_a_tv_box_update_goes_to_the_tv_boxes_repository(self):
+        self.publish(kind="tvbox", yes=True)
+        self.assertEqual(self.release_call()[2:5], ["v2026.12.1", "--repo", "seafire220/update-repo-tv"])
+
+    def test_a_draft_first_and_nothing_without_a_yes(self):
+        self.publish(draft=True)
+        call = self.release_call()
+        self.assertIn("--draft", call)
+        self.assertNotIn("--latest", call)
+        os.remove(self.log)
+        self.assertIsNone(self.publish(answer="n"))
+        self.assertIsNone(self.release_call(), "not published without a yes")
+
+    def test_a_run_with_several_updates_asks_which(self):
+        with self.assertRaisesRegex(self.shop.tool.ReleaseError, "--artifact"):
+            self.publish(yes=True, artifacts="companion-2026.12.1-unsigned companion-2026.12.1-system-unsigned")
 
 
 class CommandLineTest(unittest.TestCase):

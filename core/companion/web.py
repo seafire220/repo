@@ -1067,7 +1067,14 @@ class Console:
         return web.json_response({"ok": True})
 
     async def upload_update(self, request):
-        """An update file the owner chooses (for a device without internet, or from support)."""
+        """An update file the owner chooses (for a device without internet, or from support): any kind, a
+        whole-system update too, over Wi-Fi, the device's own network or the USB cable."""
+        length = request.content_length or 0
+        try:
+            updates_module.room_for("system" if length > updates_module.MAX_UPDATE else "software", length,
+                                    self.device.updates.folder)
+        except updates_module.UpdateError as error:
+            raise web.HTTPInsufficientStorage(text=str(error))
         path = os.path.join(self.device.updates.folder, "upload.part")
         size = 0
         with open(path, "wb") as f:
