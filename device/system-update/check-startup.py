@@ -238,6 +238,12 @@ class Check:
             self.failed += 1
 
     def go(self):
+        if self.data_partition:
+            # The start-up updater finds the data partition by its name, so it must be the only one.
+            others = run("blkid", "-c", "/dev/null", "-t", "LABEL=companion-data", "-o", "device", check=False).stdout.split()
+            if others:
+                raise SystemExit("another partition labelled companion-data is attached (%s): detach it first, and run "
+                                 "one --data check at a time" % ", ".join(others))
         self.root = self.partition("root.img", 160)
         data = self.partition("data.img", 96, "companion-data") if self.data_partition else None
         root = self.mount(self.root)
