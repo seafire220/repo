@@ -222,14 +222,14 @@ update first.
    version newer than any update you have published, and *system_update* ticked. Build it from an ordinary
    image: not the touch edition (one whole-system update serves both editions, since the touch switch is the
    device's own), not an installer card or one with an SSH key (refused). It makes the image as usual, and
-   also `companion-<version>-system.unsigned.update` (about 1 GB), under the run's *Artifacts*.
+   also `companion-<version>-system.unsigned.update` under the run's *Artifacts* (2026.11.29.2: 770 MB for the Pi, 683 MB for a TV box; a few minutes to make).
 2. **Sign it**, on your computer:
 
    ```bash
    python3 device/release.py sign ~/Downloads/companion-2026.12.5-system-unsigned/companion-2026.12.5-system.unsigned.update --notes "What changed"
    ```
 
-   It reads the whole system as it streams past (a minute or two), checks it carries your key, the update
+   It reads the whole system as it streams past (under a minute on a laptop), checks it carries your key, the update
    address and the start-up part (so devices can go on updating), shows the kernels it has, and writes
    `companion-2026.12.5-system.update` and `latest.json`.
 3. **Try it** on your own device: **Device → Software → choose an update file**.
