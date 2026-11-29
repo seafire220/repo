@@ -1,0 +1,49 @@
+#!/bin/sh
+# Puts the whole-system updater into the start-up system (initramfs-tools runs this hook each time the start-up
+# system is made: a kernel update, or `update-initramfs -u -k all`). Installed as
+# /etc/initramfs-tools/hooks/companion-system-update (docs/32-updates.md, "Whole-system updates").
+#
+# The start-up system's own tools are small (busybox, or klibc on a TV box), so the real ones the updater uses
+# come with it, in /companion/bin: GNU tar keeps the files' owners, permissions, capabilities and ACLs, and xz
+# unpacks the update. Nothing here runs at an ordinary start: see the local-premount script.
+PREREQ=""
+prereqs() {
+    echo "$PREREQ"
+}
+case "$1" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+SCRIPT=/opt/companion/updater/companion-system-update
+if [ ! -f "$SCRIPT" ]; then
+    echo "companion-system-update: $SCRIPT is missing; whole-system updates will not work" >&2
+    exit 0
+fi
+mkdir -p "$DESTDIR/companion/bin"
+copy_file script "$SCRIPT" /companion/system-update
+for tool in tar xz sha256sum find rm mv mkdir rmdir cat touch stat date sync chown chgrp sleep uname ln readlink; do
+    path="$(command -v "$tool" 2>/dev/null)" || true
+    for candidate in "$path" "/usr/bin/$tool" "/bin/$tool"; do
+        if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+            copy_exec "$candidate" "/companion/bin/$tool"
+            break
+        fi
+    done
+    if [ ! -e "$DESTDIR/companion/bin/$tool" ]; then
+        echo "companion-system-update: no $tool to put in the start-up system" >&2
+    fi
+done
+for tool in e2fsck; do
+    for candidate in "/usr/sbin/$tool" "/sbin/$tool"; do
+        if [ -x "$candidate" ]; then
+            copy_exec "$candidate" "/companion/bin/$tool"
+            break
+        fi
+    done
+done
+exit 0

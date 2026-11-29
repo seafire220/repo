@@ -1,0 +1,477 @@
+#!/bin/sh
+# Whole-system updates, done at start-up (docs/32-updates.md, "Whole-system updates").
+#
+# The start-up system (initramfs-tools) runs this before it mounts the system, and only while the kernel's
+# command line has companion.system_update=data (the update kept on a Pi's data partition) or =root (kept
+# on the system partition itself: a TV box, or a Pi without power-cut protection). The updater
+# (device/updater/companion-update.py) adds that when a signed update has been checked and is waiting, or
+# when the running system is about to change its own packages, and takes it away once the change is
+# confirmed or undone. An ordinary start never comes here.
+#
+# What is kept: everything the device made or was given (a Pi's data partition is not touched; a TV box's
+# /var/lib/companion is set aside and put back), and the device's own files on the system (KEEP: its settings
+# file with the touch switch, its identity, its partitions' names, saved Wi-Fi, the time zone, a TV box's
+# screen). The boot partition (kernel, boot settings) is never written here; the running kernel's drivers are
+# kept if the new system has none for it.
+#
+# Its state is a file beside the update ($STORE/state, root's alone), one of:
+#   staged     checked and waiting: a copy of the system as it is goes beside the update, then the new one in
+#   writing    the new system going in (after a power cut it starts again, with what was kept aside)
+#   changing   the running system was changing its own packages (an ordinary update); a start that finds
+#              this means the change was cut short, so the copy goes back
+#   trial      the new system has START_TRIES starts to say it works (the updater then marks it done)
+#   restoring  it did not: the copy of the old system going back in
+#   done, restored, failed   finished: the updater tidies up and takes the trigger away
+# Each step is written down before it starts, so a power cut anywhere is taken up again at the next start.
+#
+# Tests run it on folders: COMPANION_SU_TEST=1 with COMPANION_SU_ROOT (the system), COMPANION_SU_STORE,
+# COMPANION_SU_DATA (where the service's files are), COMPANION_SU_KVER (the running kernel) and, for the
+# guard a trial leaves for the new system, COMPANION_SU_RUN and COMPANION_SU_LIVE_STORE.
+
+set -u
+PATH=/companion/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+START_TRIES=3
+RESTORE_TRIES=3
+# The device's own files on the system, kept through an update (and through going back).
+KEEP="etc/default/companion etc/machine-id etc/fstab etc/hostname etc/hosts etc/localtime etc/timezone etc/adjtime
+      etc/NetworkManager/system-connections root/.ssh etc/companion/weston.ini etc/companion-tvbox
+      etc/companion/steps-done"
+# Left alone in the system's top folder: the file system's own, the update's (when kept there), and what is
+# set aside while the system is replaced.
+LEAVE="lost+found .companion-system-update .companion-keep"
+TEST="${COMPANION_SU_TEST:-}"
+MOUNTED_ROOT=""
+MOUNTED_DATA=""
+STORE=""
+
+# GNU tar, keeping numeric owners, permissions, capabilities (security.* attributes) and ACLs.
+star() {
+    tar --numeric-owner --xattrs '--xattrs-include=*' --acls "$@"
+}
+
+say() {
+    if [ "$TEST" != 1 ] && [ -w /dev/console ]; then
+        echo "Character device: $*" > /dev/console
+    else
+        echo "Character device: $*"
+    fi
+    if [ -n "$STORE" ] && [ -d "$STORE" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$STORE/log"
+    fi
+}
+
+# ----- the state, read strictly (never run as a script) and written whole
+read_state() {
+    STATE="" VERSION="" BUNDLE="" SHA256="" ATTEMPTS=0 RESTORES=0
+    while IFS='=' read -r key value; do
+        case "$key" in
+            STATE) case "$value" in staged|writing|changing|trial|restoring|done|restored|failed) STATE=$value ;; esac ;;
+            VERSION) case "$value" in ''|*[!0-9.+-]*) ;; *) VERSION=$value ;; esac ;;
+            BUNDLE) case "$value" in ''|.*|*[!A-Za-z0-9._+-]*) ;; *) BUNDLE=$value ;; esac ;;
+            SHA256) case "$value" in ''|*[!0-9a-f]*) ;; *) SHA256=$value ;; esac ;;
+            ATTEMPTS) case "$value" in ''|*[!0-9]*) ;; *) ATTEMPTS=$value ;; esac ;;
+            RESTORES) case "$value" in ''|*[!0-9]*) ;; *) RESTORES=$value ;; esac ;;
+        esac
+    done < "$STORE/state"
+}
+
+write_state() {
+    printf 'STATE=%s\nVERSION=%s\nBUNDLE=%s\nSHA256=%s\nATTEMPTS=%s\nRESTORES=%s\n' \
+        "$STATE" "$VERSION" "$BUNDLE" "$SHA256" "$ATTEMPTS" "$RESTORES" > "$STORE/state.new" || return 1
+    sync
+    mv -f "$STORE/state.new" "$STORE/state" || return 1
+    sync
+}
+
+fail() {
+    say "$1"
+    STATE=failed
+    write_state
+}
+
+# ----- where things are
+mount_all() {
+    if [ "$TEST" = 1 ]; then
+        R="$COMPANION_SU_ROOT"
+        STORE="$COMPANION_SU_STORE"
+        DATA_AREA="$COMPANION_SU_DATA"
+        KVER="${COMPANION_SU_KVER:-test}"
+        RUN="${COMPANION_SU_RUN:-}"
+        LIVE_STORE="${COMPANION_SU_LIVE_STORE:-/.companion-system-update}"
+        return 0
+    fi
+    WHERE=""
+    for word in $(cat /proc/cmdline); do
+        case "$word" in
+            companion.system_update=*) WHERE="${word#*=}" ;;
+        esac
+    done
+    case "$WHERE" in
+        data|root) ;;
+        *) return 1 ;;
+    esac
+    RUN=/run
+    R=/companion/root
+    KVER="$(uname -r)"
+    # The start-up system's own functions find the partitions (they are not written for `set -u`).
+    set +u
+    . /scripts/functions
+    . /scripts/local
+    if [ -z "${ROOT:-}" ] || ! local_device_setup "$ROOT" "root file system" false; then
+        set -u
+        say "the system partition was not found: nothing done"
+        return 1
+    fi
+    ROOT_DEV="$DEV"
+    set -u
+    modprobe ext4 2>/dev/null
+    e2fsck -p "$ROOT_DEV" >/dev/null 2>&1 || e2fsck -y "$ROOT_DEV" >/dev/null 2>&1
+    mkdir -p "$R"
+    if ! mount -t ext4 -o rw "$ROOT_DEV" "$R"; then
+        say "the system partition could not be opened: nothing done"
+        return 1
+    fi
+    MOUNTED_ROOT=1
+    if [ "$WHERE" = data ]; then
+        set +u
+        if ! local_device_setup "LABEL=companion-data" "data partition" false; then
+            set -u
+            say "the data partition was not found: nothing done"
+            return 1
+        fi
+        DATA_DEV="$DEV"
+        set -u
+        e2fsck -p "$DATA_DEV" >/dev/null 2>&1 || e2fsck -y "$DATA_DEV" >/dev/null 2>&1
+        mkdir -p /companion/data
+        if ! mount -t ext4 -o rw "$DATA_DEV" /companion/data; then
+            say "the data partition could not be opened: nothing done"
+            return 1
+        fi
+        MOUNTED_DATA=1
+        STORE=/companion/data/system-update
+        DATA_AREA=/companion/data
+        LIVE_STORE=/data/system-update
+    else
+        STORE="$R/.companion-system-update"
+        DATA_AREA="$R/var/lib/companion"
+        LIVE_STORE=/.companion-system-update
+    fi
+}
+
+unmount_all() {
+    sync
+    if [ -n "$MOUNTED_DATA" ]; then
+        umount /companion/data
+    fi
+    if [ -n "$MOUNTED_ROOT" ]; then
+        umount "$R"
+    fi
+    return 0
+}
+
+safe_store() {
+    # Only root may have made what is in it: the device's service runs as another user, and must not be able
+    # to plant an update or a state.
+    [ "$TEST" = 1 ] && return 0
+    [ ! -L "$STORE" ] && [ "$(stat -c '%u %a' "$STORE")" = "0 700" ] && [ ! -L "$STORE/state" ] && \
+        [ "$(stat -c '%u' "$STORE/state")" = 0 ]
+}
+
+# ----- the steps
+service_owner() {
+    # The service user's number and group in the system now in $R ("uid gid"), or nothing.
+    [ -f "$R/etc/passwd" ] || return 0
+    while IFS=: read -r name _ uid gid _; do
+        if [ "$name" = companion ]; then
+            echo "$uid $gid"
+            return 0
+        fi
+    done < "$R/etc/passwd"
+    return 0
+}
+
+keep_aside() {
+    # Before anything is removed: the device's own files, the running kernel's drivers, and whose the service's
+    # files are. Once only: after a power cut the system may be half gone, and what was kept is what counts.
+    [ -f "$STORE/keep.tar" ] && return 0
+    list=""
+    for p in $KEEP; do
+        if [ -e "$R/$p" ] || [ -L "$R/$p" ]; then
+            list="$list ./$p"
+        fi
+    done
+    for p in "$R"/etc/ssh/ssh_host_*; do
+        if [ -e "$p" ]; then
+            list="$list ./${p#"$R"/}"
+        fi
+    done
+    if [ ! -f "$STORE/modules.tar" ] && [ -d "$R/usr/lib/modules/$KVER" ]; then
+        tar -C "$R" -cf "$STORE/modules.tar.part" "./usr/lib/modules/$KVER" || return 1
+        mv -f "$STORE/modules.tar.part" "$STORE/modules.tar"
+    fi
+    service_owner > "$STORE/owner"
+    if [ -n "$list" ]; then
+        # shellcheck disable=SC2086
+        star -C "$R" -cf "$STORE/keep.tar.part" $list || return 1
+    else
+        tar -cf "$STORE/keep.tar.part" -T /dev/null || return 1
+    fi
+    sync
+    mv -f "$STORE/keep.tar.part" "$STORE/keep.tar"
+    sync
+}
+
+set_aside() {
+    # What stays where it is (a TV box's data), moved out of the way of the clearing; once only.
+    mkdir -p "$R/.companion-keep" || return 1
+    if [ "$DATA_AREA" = "$R/var/lib/companion" ] && [ ! -e "$R/.companion-keep/var-lib-companion" ] && \
+            [ -d "$R/var/lib/companion" ]; then
+        mv "$R/var/lib/companion" "$R/.companion-keep/var-lib-companion" || return 1
+    fi
+    sync
+}
+
+clear_system() {
+    case "$R" in
+        ''|/) say "refusing to clear '$R'"; return 1 ;;
+    esac
+    for e in "$R"/* "$R"/.[!.]* "$R"/..?*; do
+        if [ ! -e "$e" ] && [ ! -L "$e" ]; then
+            continue
+        fi
+        case " $LEAVE " in
+            *" ${e##*/} "*) continue ;;
+        esac
+        rm -rf "$e" || return 1
+    done
+    sync
+}
+
+extract() {
+    # $1: "new" (the update) or "old" (the copy of the system as it was). Each part of the pipe leaves a mark
+    # when it succeeds, since a shell pipe tells only how its last part ended.
+    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar"
+    if [ "$1" = new ]; then
+        { tar -xOf "$STORE/$BUNDLE" system.tar.xz && : > "$STORE/.ok-read"; } |
+            { xz -dc -T0 && : > "$STORE/.ok-xz"; } |
+            { star -C "$R" -xf - && : > "$STORE/.ok-tar"; }
+    else
+        { cat "$STORE/previous.tar.xz" && : > "$STORE/.ok-read"; } |
+            { xz -dc -T0 && : > "$STORE/.ok-xz"; } |
+            { star -C "$R" -xf - && : > "$STORE/.ok-tar"; }
+    fi
+    ok=1
+    if [ -f "$STORE/.ok-read" ] && [ -f "$STORE/.ok-xz" ] && [ -f "$STORE/.ok-tar" ]; then
+        ok=0
+    fi
+    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar"
+    sync
+    return "$ok"
+}
+
+remap_owner() {
+    # The service's files given to the service user's number in the system now in $R: a system made elsewhere
+    # may number it differently. $1: a file holding the number and group they had ("uid gid").
+    [ -f "$1" ] && [ -d "$DATA_AREA" ] || return 0
+    now="$(service_owner)"
+    [ -n "$now" ] || return 0
+    was="$(cat "$1")"
+    [ -n "$was" ] || return 0
+    # shellcheck disable=SC2086
+    set -- $now $was
+    if [ "$3" != "$1" ]; then
+        find "$DATA_AREA" -xdev -uid "$3" -exec chown -h "$1" {} +
+    fi
+    if [ "$4" != "$2" ]; then
+        find "$DATA_AREA" -xdev -gid "$4" -exec chgrp -h "$2" {} +
+    fi
+    return 0
+}
+
+put_back() {
+    # After a system went in: what stayed (a TV box's data) back in its place, the device's own files over the
+    # system's, the running kernel's drivers if the system has none for it, the mount points its partitions
+    # need, and the service's files given to the service user as this system numbers it.
+    if [ -e "$R/.companion-keep/var-lib-companion" ]; then
+        rm -rf "$R/var/lib/companion"
+        mkdir -p "$R/var/lib"
+        mv "$R/.companion-keep/var-lib-companion" "$R/var/lib/companion" || return 1
+    fi
+    rmdir "$R/.companion-keep" 2>/dev/null
+    if [ -f "$STORE/keep.tar" ]; then
+        star -C "$R" -xf "$STORE/keep.tar" || return 1
+    fi
+    if [ ! -d "$R/usr/lib/modules/$KVER" ] && [ -f "$STORE/modules.tar" ]; then
+        tar -C "$R" -xf "$STORE/modules.tar" || return 1
+    fi
+    if [ -f "$R/etc/fstab" ]; then
+        while read -r device point rest; do
+            case "$device" in ''|'#'*) continue ;; esac
+            case "$point" in /*) mkdir -p "$R$point" ;; esac
+        done < "$R/etc/fstab"
+    fi
+    for d in proc sys dev run tmp; do
+        mkdir -p "$R/$d"
+    done
+    remap_owner "$STORE/owner"
+    remap_owner "$STORE/owner.new"
+    sync
+}
+
+write_new() {
+    say "putting in the new system (version $VERSION). Please leave it plugged in: this takes a few minutes"
+    if ! keep_aside; then
+        rm -f "$STORE/keep.tar.part" "$STORE/modules.tar.part"
+        fail "the device's own files could not be kept aside: nothing changed"
+        return
+    fi
+    STATE=writing
+    write_state
+    if set_aside && clear_system && extract new && service_owner > "$STORE/owner.new" && put_back; then
+        STATE=trial
+        ATTEMPTS=1
+        write_state
+        say "the new system is in; starting it"
+        return
+    fi
+    say "the new system could not be put in: putting the old one back"
+    STATE=restoring
+    write_state
+    restore_old
+}
+
+restore_old() {
+    if [ ! -f "$STORE/previous.tar.xz" ]; then
+        fail "there is no copy of the old system to put back"
+        return
+    fi
+    # Before an update of the running system's own packages nothing was kept aside: keep the device's own
+    # files and the running kernel's drivers from the system as it is now (a system update kept them already).
+    if ! keep_aside; then
+        rm -f "$STORE/keep.tar.part" "$STORE/modules.tar.part"
+    fi
+    while [ "$RESTORES" -lt "$RESTORE_TRIES" ]; do
+        RESTORES=$((RESTORES + 1))
+        write_state
+        say "putting the old system back. Please leave it plugged in: this takes a few minutes"
+        if set_aside && clear_system && extract old && put_back; then
+            STATE=restored
+            write_state
+            say "the old system is back"
+            return
+        fi
+        say "the old system could not be put back (try $RESTORES of $RESTORE_TRIES)"
+    done
+    fail "the old system could not be put back: the card needs to be written again (docs/32-updates.md)"
+}
+
+begin() {
+    say "checking the new system (version $VERSION)"
+    if [ -z "$BUNDLE" ] || [ ! -f "$STORE/$BUNDLE" ] || [ -z "$SHA256" ]; then
+        fail "the update file is missing: nothing changed"
+        return
+    fi
+    # shellcheck disable=SC2046
+    set -- $(tar -xOf "$STORE/$BUNDLE" system.tar.xz | sha256sum)
+    if [ "${1:-}" != "$SHA256" ]; then
+        fail "the update file is damaged: nothing changed"
+        return
+    fi
+    if [ ! -f "$STORE/previous.tar.xz" ]; then
+        say "keeping a copy of the system as it is, to go back to if need be"
+        rm -f "$STORE/.ok-read" "$STORE/.ok-xz"
+        { star -C "$R" -cf - --exclude=./lost+found --exclude=./.companion-system-update \
+              --exclude=./.companion-keep --exclude='./var/lib/companion/*' --exclude='./proc/*' \
+              --exclude='./sys/*' --exclude='./dev/*' --exclude='./run/*' --exclude='./tmp/*' . \
+              && : > "$STORE/.ok-read"; } |
+            { xz -T0 -1 > "$STORE/previous.tar.xz.part" && : > "$STORE/.ok-xz"; }
+        if [ ! -f "$STORE/.ok-read" ] || [ ! -f "$STORE/.ok-xz" ]; then
+            rm -f "$STORE/previous.tar.xz.part" "$STORE/.ok-read" "$STORE/.ok-xz"
+            fail "there is no room for a copy of the system: nothing changed"
+            return
+        fi
+        rm -f "$STORE/.ok-read" "$STORE/.ok-xz"
+        sync
+        mv -f "$STORE/previous.tar.xz.part" "$STORE/previous.tar.xz"
+        sync
+    fi
+    write_new
+}
+
+try_again() {
+    ATTEMPTS=$((ATTEMPTS + 1))
+    if [ "$ATTEMPTS" -gt "$START_TRIES" ]; then
+        say "the new system did not start properly: putting the old one back"
+        STATE=restoring
+        write_state
+        restore_old
+    else
+        write_state
+        say "starting the new system (start $ATTEMPTS of $START_TRIES)"
+    fi
+}
+
+arm_guard() {
+    # For the new system's start: if it has not said it works within ten minutes, or falls into its emergency
+    # shell, it starts again (each start counts; after START_TRIES the old system goes back). The units go
+    # in /run, which the start-up system hands to the system, so they last for this start only.
+    [ -n "$RUN" ] || return 0
+    units="$RUN/systemd/system"
+    mkdir -p "$units/timers.target.wants" "$units/emergency.service.d" "$units/rescue.service.d" || return 0
+    cat > "$units/companion-trial-guard.service" <<EOF
+[Unit]
+Description=Character device: start again if the new system has not said it works
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if [ ! -d $LIVE_STORE ] || grep -qx STATE=trial $LIVE_STORE/state; then echo "Character device: the new system has not said it works; starting again" > /dev/console; systemctl --no-block reboot; fi'
+EOF
+    cat > "$units/companion-trial-guard.timer" <<EOF
+[Unit]
+Description=Character device: give the new system ten minutes to say it works
+
+[Timer]
+OnBootSec=10min
+AccuracySec=15s
+EOF
+    ln -sf ../companion-trial-guard.timer "$units/timers.target.wants/companion-trial-guard.timer"
+    for unit in emergency rescue; do
+        cat > "$units/$unit.service.d/companion-trial.conf" <<EOF
+[Service]
+ExecStart=
+ExecStart=/bin/sh -c 'echo "Character device: the new system did not start; starting again" > /dev/console; sleep 5; systemctl --force reboot'
+EOF
+    done
+}
+
+main() {
+    mount_all || { unmount_all; return 0; }
+    if [ ! -f "$STORE/state" ]; then
+        :
+    elif ! safe_store; then
+        say "the update's folder is not root's alone: nothing done"
+    else
+        read_state
+        case "$STATE" in
+            staged) begin ;;
+            writing) write_new ;;
+            changing)
+                say "the last update was cut short: putting the system back as it was"
+                STATE=restoring
+                write_state
+                restore_old
+                ;;
+            trial) try_again ;;
+            restoring) restore_old ;;
+            *) ;;
+        esac
+        if [ "$STATE" = trial ]; then
+            arm_guard
+        fi
+    fi
+    unmount_all
+}
+
+main
+exit 0

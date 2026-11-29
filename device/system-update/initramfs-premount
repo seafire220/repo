@@ -1,0 +1,25 @@
+#!/bin/sh
+# At start-up, before the system is mounted: a whole-system update, if one is waiting (docs/32-updates.md,
+# "Whole-system updates"). Installed as /etc/initramfs-tools/scripts/local-premount/companion-system-update.
+#
+# An ordinary start only reads the kernel's command line here: the updater adds companion.system_update to it
+# while an update is waiting or on trial, and takes it away after.
+PREREQ=""
+prereqs() {
+    echo "$PREREQ"
+}
+case "$1" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+case " $(cat /proc/cmdline) " in
+    *" companion.system_update="*)
+        if [ -x /companion/system-update ]; then
+            /companion/system-update || true
+        fi
+        ;;
+esac
+exit 0
