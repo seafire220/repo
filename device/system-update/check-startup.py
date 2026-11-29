@@ -129,8 +129,10 @@ def old_system(root, data_partition):
 
 
 def system_links(root, zone):
-    """Links every Debian system has: etc/mtab into /proc (which the start-up system's own etc/mtab also is),
-    and the time zone, a link the device keeps as its own."""
+    """What every Debian system has: something to start (without it, a failed update waits on a message
+    rather than restarting), etc/mtab, a link into /proc (as the start-up system's own etc/mtab also is), and
+    the time zone, a link the device keeps as its own."""
+    write(os.path.join(root, "sbin", "init"), "#!/bin/sh\n", 0o755)
     os.symlink("../proc/self/mounts", os.path.join(root, "etc", "mtab"))
     os.symlink("/usr/share/zoneinfo/" + zone, os.path.join(root, "etc", "localtime"))
 
