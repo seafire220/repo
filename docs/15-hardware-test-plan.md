@@ -119,6 +119,20 @@ A touch edition image (*touch* ticked) on a Pi with the Touch Display 2, or a TV
 | T25 | Spoken reactions | Pat it several times, a minute apart | A few words now and then, never over a conversation, not more often than the setting |
 | T26 | A cheaper screen without touch | An ordinary image on a Pi with the Waveshare 4.3" DSI (its `config.txt` line from Waveshare's wiki) | The character fills the screen upright; nothing reacts to touch; no touch section on the settings page |
 
+### Updates that reach the system (`32-updates.md`)
+
+On a Pi with power-cut protection and on a TV box, each from a card built from 2026-11-29 on (both have the
+start-up part: `check-image.sh` says so).
+
+| # | Test | How | Pass |
+|---|---|---|---|
+| T27 | An update with a package | Make an update with *os_packages* `hello` and *os_image* the card's release; install it from the settings page | The page says it is keeping a copy, then the device restarts once; afterwards `hello` runs, the page says "Updated from ... to ...", and `/data/system-update` (a box: `/.companion-system-update`) holds only `last-log` |
+| T28 | A step that fails | An update with a step `exit 1` in `device/steps/` | The device restarts, puts its system back (the screen says so, a few minutes), and the page says it went back, with the step's words; the version before still runs |
+| T29 | A whole-system update | *system_update* on an image workflow; sign it; install it from the settings page | The screen says it is checking, keeping a copy, putting the new system in; it starts on the new version; characters, memories, keys, Wi-Fi, the time zone and the touch switch are all as before; the page says "Updated the whole system" |
+| T30 | A whole-system update that does not start | Build one whose core does not start (a deliberate error in a test version) | Three starts on trial (the screen counts them), then the old system goes back by itself and the page says so |
+| T31 | Power cuts | Unplug during T29 while it says *putting in the new system*, and once while it is *putting the old system back* (T30) | Each time, at the next start it carries on where it was and finishes; nothing of the device's own is lost |
+| T32 | Timings and room | Note how long T27 and T29 take on a Pi 5, a Pi 4 and a box, the size of the copy, and the room left on a 16 GB card | Under ten minutes each; at least 1 GB left free after |
+
 ## Things to measure and feed back
 
 - The sound card's ALSA name, and whether the ReSpeaker Lite's echo

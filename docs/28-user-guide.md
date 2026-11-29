@@ -622,6 +622,7 @@ choose Wi-Fi.
 The device keeps itself up to date. It looks for updates from its maker twice a day, and installs them at night (2 to 5 am) when nobody is talking to the character.
 - Your characters, memories, keys and settings are kept.
 - If an update ever doesn't start properly, the device goes back to the version before by itself. That includes after a power cut in the middle of one.
+- Now and then an update changes more than the software (the operating system, or the whole system). Then the device first keeps a copy of how it was, and restarts a few times over several minutes, with words on the screen saying what it is doing. Leave it plugged in. If the new system doesn't start properly, the device puts the copy back by itself.
 
 **Device → Software** shows the version, and lets you:
 - check for updates and install one now;
@@ -679,4 +680,6 @@ own private use. Clone only your own voice, or a voice whose owner agrees.
 | A 3D avatar moves stiffly or the screen is slow | Under **3D animation**, tick *Simplify the drawing*, or choose the *Light* style |
 | A 3D animation you added will not load | It must be a `.vrma` file of at most 16 MB and 2 minutes; the settings page says what is wrong |
 | The screen says *Updating* for more than ten minutes | Unplug it and plug it in again: it starts on the version that works and finishes or undoes the update |
+| Words on a black screen about *putting in the new system* or *putting the old system back* | It is updating its whole system: leave it plugged in; it takes a few minutes and restarts by itself |
+| Words on the screen saying *the card needs to be written again* | The device could not put its old system back: ask the seller for a fresh card or its image |
 | Giving the device away | **Device → Reset everything** (password, then type RESET): removes characters, memories, keys, settings, timers and saved Wi-Fi |

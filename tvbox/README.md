@@ -30,6 +30,7 @@ How it differs from the Pi, and why:
 | Switching off | The power button | The **remote's power button** (or the button board's, held a second) switches the box off cleanly; then unplug it, and plug in to start |
 | Storage | A microSD card | A card, or the **box's own memory**, put there by one installer card for every unit ("Making many") |
 | Power cuts | The system is read-only | **Not yet**: the system is writable (an ext4 journal, and the device saves its files safely, but pull the plug only after switching off) |
+| Updates | Its own, from seafire220/update-repo | Its own, from seafire220/update-repo-tv; the same three kinds (`docs/32-updates.md`): ordinary, with operating-system packages, and whole-system. A whole-system update and its copy of the old system are kept on the system partition itself (`/.companion-system-update`), so leave room on the box's memory for the update twice over |
 
 ## What you need
 

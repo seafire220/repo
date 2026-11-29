@@ -1232,3 +1232,31 @@ rejected. Settled entries are not reopened without new evidence.
   Gemini's fixed screen-fraction zones; its separate night mode (the device's own night screen is kept, with
   pictures able to show over it); Bluetooth speakers (not a touch feature); typing AI keys on the device's screen
   (keys stay on the settings page).
+
+## D-080 — Updates that reach the system, each with a copy to go back to
+
+- Date: 2026-11-29
+- Decision: the owner asked for ordinary updates able to change the operating system, and still a way to replace
+  the whole system over Wi-Fi "in case some major problem comes up that we haven't accounted for". So there are
+  now three depths of update (`32-updates.md`): **ordinary** (the device's own software, as before); **ordinary
+  with operating-system packages or one-off steps** (`device/os-packages.sh` fetches packages against the image the
+  devices were made from; `device/steps/` holds short scripts each device runs once); and **whole-system**
+  (`release.py build-system`, or the image workflows' *system_update*: a whole system partition from a new image).
+  The last two keep a copy of the system partition first. The device's start-up system (initramfs-tools, on the boot
+  partition) carries a step, `device/system-update/companion-system-update`, that runs only while the kernel's
+  command line asks for it: it puts a whole-system update in, and puts the copy back if the new or changed system
+  does not answer within three starts, or the power is cut part-way, or a step or package fails. The device keeps
+  its own data and files (`KEEP` in that script) either way. The boot partition is never written by these steps, so
+  the way back always works.
+- Why: an ordinary update cannot reach the operating system, and a fix that needs it would otherwise mean
+  re-flashing every card. Doing the replacement in the start-up system means the system being replaced is not
+  running, and a power cut can be taken up at the next start from what was written down. A copy of the system
+  (rather than a second system partition) costs nothing on cards already sold: their partitions stay as they are.
+  The step is checked on every image build (`check-startup.py` runs the card's own start-up programs on stand-in
+  partitions), and was run here inside the real Raspberry Pi OS and Armbian start-up systems.
+- Rejected: an A/B pair of system partitions (better, but needs every card re-partitioned: a later card layout
+  could add it); writing the boot partition from these updates (a failure there would leave nothing to start
+  the way back from; the kernel comes in as a package instead, the one change a copy cannot always undo);
+  installing packages straight into the running read-only system without a copy (a broken package would have
+  no way back); devices fetching packages from the internet themselves (every device should get exactly what was
+  tested, signed).
