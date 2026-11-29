@@ -14,7 +14,9 @@ find the head, and the Live2D-format model the device plays), a package with a V
                     and nods, looking around
   NAME_motion.png   six moments through the wave, hands on hips, shrug, stretch, yawn and nodding off
   NAME_events.json  what the stage said it played: a stand-in in place of a gesture the character
-                    cannot make ("played"), anything skipped, any error
+                    cannot make ("played"), anything skipped, any error. Clips made only for 3D avatars
+                    ("clip_only" in the library: turning round, twirling) are not asked of a 2D character,
+                    whose device never asks for them either; they are listed as "for_3d_only"
 
 Needs Xvfb and a release build of the stage (stage/target/release/stage). Runs in about ten seconds.
 Used for the test of all eleven test characters (docs/27-character-tests.md).
@@ -22,6 +24,7 @@ Used for the test of all eleven test characters (docs/27-character-tests.md).
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -191,6 +194,20 @@ def motion_script(library):
     return lines, caps, names
 
 
+def without_3d_only(library):
+    """The library without the clips only a 3D avatar can play (they have no movement of their own for a
+    2D character, so the stage, rightly, cannot make them), and their names."""
+    out, dropped = dict(library), []
+    for section in ("gestures", "actions"):
+        out[section] = {}
+        for name, clip in library[section].items():
+            if isinstance(clip, dict) and clip.get("clip_only"):
+                dropped.append(name)
+            else:
+                out[section][name] = clip
+    return out, dropped
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("package")
@@ -214,6 +231,7 @@ def main(argv):
             shots = {"peaks": ["--shot", "upper"], "face": ["--shot", "bust"], "motion": ["--shot", "upper"]}
         else:
             shots = {}
+            library, report_3d_only = without_3d_only(library)
             model = os.path.join(unpacked, "visual", "live2d", "model.model3.json")
             inp = os.path.join(unpacked, "visual", "puppet.inp")
             if not os.path.exists(inp):
@@ -236,6 +254,8 @@ def main(argv):
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         env = dict(os.environ, DISPLAY=":" + xvfb.stdout.readline().strip(), LIBGL_ALWAYS_SOFTWARE="1")
         report = {"name": name}
+        if not shots:
+            report["for_3d_only"] = report_3d_only
         try:
             frames_dir = os.path.join(unpacked, "frames")
             for kind, script, view, tile, cols in (("peaks", peaks_script, upper, (300, 290), 7),
@@ -252,12 +272,21 @@ def main(argv):
                     played = [e for e in events if e.get("event") == "gesture"]
                     report["stand_ins"] = {e["name"]: e["played"] for e in played if e.get("played")}
                     report["skipped"] = [e for e in events if e.get("event") == "gesture_skipped"]
-                    report["errors"] = [e for e in events if e.get("event") in ("error", "fatal")]
+                    errors = [e for e in events if e.get("event") in ("error", "fatal")]
+                    # A clip the stage said at the start this character cannot make (a wide look over the
+                    # shoulder needs a 3D avatar's head) is never asked of it by the device: not an error here.
+                    can = set(report["gestures_available"] or []) | set(report["actions_available"] or [])
+                    cannot = [e for e in errors if re.fullmatch(r"this character cannot make the gesture '(\w+)'",
+                                                                str(e.get("message", "")))
+                              and re.fullmatch(r"this character cannot make the gesture '(\w+)'",
+                                               e["message"]).group(1) not in can]
+                    report["not_for_this_character"] = [e["message"].split("'")[1] for e in cannot]
+                    report["errors"] = [e for e in errors if e not in cannot]
         finally:
             xvfb.terminate()
     with open(os.path.join(args.out, name + "_events.json"), "w") as f:
         json.dump(report, f, indent=1)
-    print(json.dumps({k: report[k] for k in ("stand_ins", "skipped", "errors")}))
+    print(json.dumps({k: report.get(k) for k in ("stand_ins", "not_for_this_character", "for_3d_only", "skipped", "errors")}))
     return 1 if report["errors"] else 0
 
 

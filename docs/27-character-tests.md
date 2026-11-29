@@ -1,6 +1,7 @@
 # Animation tested on all eleven test characters
 
-Status: 2026-11-19. Every gesture, idle action, mood and state played on the
+Status: 2026-11-19; all eleven again on 2026-11-29 with everything since (below).
+Every gesture, idle action, mood and state played on the
 real stage for each of the owner's eleven test pictures, then the full
 conversation check (real core, real stage, the on-device voice). Before this,
 the finished animation system had been checked end to end on one character
@@ -107,6 +108,30 @@ does not always have one.
 4. **The blush** painted by the rigger for "embarrassed" is a soft-edged
    rectangle on some faces.
 5. **Faint mouths** where the face is half turned or shaded (f4).
+
+## Again on 2026-11-29, with everything since
+
+All eleven made again with that day's code and played on that day's stage: the head turns of 27 November
+(the nose moving on its own, `20-head-turns.md`), the moves added for 3D avatars, the pictures behind the
+character (D-073), and everything else since 19 November.
+
+| Check | Result |
+|---|---|
+| Making each character | All eleven, 7 to 28 seconds each. Which arms move is exactly as on 19 November (including the two still wrong, t4 and f1) |
+| Every clip on the stage | All play on all eleven, with no errors. Stand-ins as before (a greeting for a wave, leaning back for hands on hips, a tilt for a shrug where no arm moves), and two new ones on every character: a look away for the new look back, and a nod for the brow flash (no eyebrows yet) |
+| The face: blink, mouth, moods, turns, nods | Barely changed: 0.06 to 0.22% of each face sheet's pixels, all in the turns (the nose). Looked at by eye: the same faces as on 19 November, known faults included |
+| Head turns, measured | On every character the far eye narrows (to 0.78 to 0.96 of its width) and the near one widens: a turn, not a slide. Left and right match closely on seven (Alice: the eyes move 31.5% of the face's width one way, 31.7% the other). The four whose faces are drawn partly turned (f1, t2, t3, t5) still turn a little further one way (t5: 38% and 33%), as `20-head-turns.md` says only a new drawing can fix |
+| A picture behind | Each character drawn over the built-in day sky and starry night: the picture fills the screen, the character in front, its edges clean |
+| The conversation check | Passed on all eleven: the moods in order, listening and speaking, 11 to 13 gestures each, the on-device voice, no errors from the stage |
+
+The moves made only for 3D avatars (turning round, twirling, turning aside, looking over the shoulder) are not
+offered to a character made from a picture: the stage leaves them out, so the device never asks for them.
+`clip_sheets.py` had asked anyway and counted the stage's refusals as errors; it now leaves the 3D-only clips
+out and lists any clip the stage said at the start it cannot make, apart from real errors.
+
+Still as on 19 November (above, "Still to do"): f1's and t4's arms (**Keep this arm still** in Character Studio),
+the smear where a moving arm was (Alice, f2), the blush on some faces, f4's faint mouth, and, at a full head turn,
+the light edge some pictures leave round the hair showing as a grey haze beside the face (t3, t5).
 
 ## Repeating the test
 
