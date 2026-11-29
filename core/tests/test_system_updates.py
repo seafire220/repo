@@ -53,6 +53,8 @@ def make_old_system(root):
     write(os.path.join(root, "opt", "companion", "core", "companion", "VERSION"), "2026.11.20\n")
     os.makedirs(os.path.join(root, "boot"))
     os.symlink("usr/bin", os.path.join(root, "bin"))
+    os.symlink("../proc/self/mounts", os.path.join(root, "etc", "mtab"))
+    os.symlink("/usr/share/zoneinfo/Australia/Sydney", os.path.join(root, "etc", "localtime"))
     write(os.path.join(root, "var", "lib", "companion", "memory.db"), "the character's memories", owner=999)
     write(os.path.join(root, "var", "lib", "companion", "characters", "mine.json"), "{}", owner=999)
 
@@ -71,6 +73,8 @@ def make_new_tree(tree):
     os.makedirs(os.path.join(tree, "var", "lib", "companion"))
     os.makedirs(os.path.join(tree, "boot"))
     os.symlink("usr/bin", os.path.join(tree, "bin"))
+    os.symlink("../proc/self/mounts", os.path.join(tree, "etc", "mtab"))
+    os.symlink("/usr/share/zoneinfo/Etc/UTC", os.path.join(tree, "etc", "localtime"))
 
 
 def system_tar(tree, out):
@@ -160,6 +164,8 @@ class StartUpScriptTest(unittest.TestCase):
         self.assertIn("ssid=Home", read(self.here("etc", "NetworkManager", "system-connections", "Home.nmconnection")))
         self.assertEqual(read(self.here("etc", "companion", "steps-done")), "0001-first.sh\n", "the device's own record")
         self.assertIn("UUID=1234 /", read(self.here("etc", "fstab")), "its own partitions")
+        self.assertEqual(os.readlink(self.here("etc", "localtime")), "/usr/share/zoneinfo/Australia/Sydney", "its time zone")
+        self.assertEqual(os.readlink(self.here("etc", "mtab")), "../proc/self/mounts", "a link into /proc, as a link")
         # The data, in place; the running kernel's drivers kept beside the new system's.
         self.assertEqual(read(self.here("var", "lib", "companion", "memory.db")), "the character's memories")
         self.assertTrue(os.path.isfile(self.here("usr", "lib", "modules", "6.1-old", "kernel", "driver.ko")))
@@ -199,6 +205,7 @@ class StartUpScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.here("usr", "lib", "modules", "6.6-new")))
         self.assertEqual(read(self.here("opt", "companion", "core", "companion", "VERSION")), "2026.11.20\n")
         self.assertEqual(read(self.here("etc", "hostname")), "my-device\n")
+        self.assertEqual(os.readlink(self.here("etc", "mtab")), "../proc/self/mounts")
         self.assertEqual(read(self.here("var", "lib", "companion", "memory.db")), "the character's memories")
         self.assertEqual(read(self.here("var", "lib", "companion", "made-on-trial.txt")), "kept",
                          "what the device saved on trial is kept too")

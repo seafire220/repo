@@ -50,6 +50,14 @@ star() {
     tar --numeric-owner --xattrs '--xattrs-include=*' --acls "$@"
 }
 
+# A command run from inside the system it reads or writes ($R), as every tar here is. On a device it makes no
+# difference; under an emulator (the tests on a computer run this start-up system's tools in qemu), names are
+# looked up from the folder the command runs in, and from the start-up system's / its own etc/mtab, a link into
+# /proc, would be opened in place of the system's.
+in_system() {
+    ( cd "$R" && "$@" )
+}
+
 say() {
     if [ "$TEST" != 1 ] && [ -w /dev/console ]; then
         echo "Character device: $*" > /dev/console
@@ -207,13 +215,13 @@ keep_aside() {
         fi
     done
     if [ ! -f "$STORE/modules.tar" ] && [ -d "$R/usr/lib/modules/$KVER" ]; then
-        tar -C "$R" -cf "$STORE/modules.tar.part" "./usr/lib/modules/$KVER" || return 1
+        in_system tar -C "$R" -cf "$STORE/modules.tar.part" "./usr/lib/modules/$KVER" || return 1
         mv -f "$STORE/modules.tar.part" "$STORE/modules.tar"
     fi
     service_owner > "$STORE/owner"
     if [ -n "$list" ]; then
         # shellcheck disable=SC2086
-        star -C "$R" -cf "$STORE/keep.tar.part" $list || return 1
+        in_system star -C "$R" -cf "$STORE/keep.tar.part" $list || return 1
     else
         tar -cf "$STORE/keep.tar.part" -T /dev/null || return 1
     fi
@@ -256,11 +264,11 @@ extract() {
     if [ "$1" = new ]; then
         { tar -xOf "$STORE/$BUNDLE" system.tar.xz 2>>"$STORE/.errors" && : > "$STORE/.ok-read"; } |
             { xz -dc -T0 2>>"$STORE/.errors" && : > "$STORE/.ok-xz"; } |
-            { star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
+            { in_system star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
     else
         { cat "$STORE/previous.tar.xz" 2>>"$STORE/.errors" && : > "$STORE/.ok-read"; } |
             { xz -dc -T0 2>>"$STORE/.errors" && : > "$STORE/.ok-xz"; } |
-            { star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
+            { in_system star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
     fi
     ok=1
     if [ -f "$STORE/.ok-read" ] && [ -f "$STORE/.ok-xz" ] && [ -f "$STORE/.ok-tar" ]; then
@@ -320,10 +328,10 @@ put_back() {
     fi
     rmdir "$R/.companion-keep" 2>/dev/null
     if [ -f "$STORE/keep.tar" ]; then
-        star -C "$R" -xf "$STORE/keep.tar" || return 1
+        in_system star -C "$R" -xf "$STORE/keep.tar" || return 1
     fi
     if [ ! -d "$R/usr/lib/modules/$KVER" ] && [ -f "$STORE/modules.tar" ]; then
-        tar -C "$R" -xf "$STORE/modules.tar" || return 1
+        in_system tar -C "$R" -xf "$STORE/modules.tar" || return 1
     fi
     if [ -f "$R/etc/fstab" ]; then
         while read -r device point rest; do
@@ -402,7 +410,7 @@ begin() {
     if [ ! -f "$STORE/previous.tar.xz" ]; then
         say "keeping a copy of the system as it is, to go back to if need be"
         rm -f "$STORE/.ok-read" "$STORE/.ok-xz"
-        { star -C "$R" -cf - --exclude=./lost+found --exclude=./.companion-system-update \
+        { in_system star -C "$R" -cf - --exclude=./lost+found --exclude=./.companion-system-update \
               --exclude=./.companion-keep --exclude='./var/lib/companion/*' --exclude='./proc/*' \
               --exclude='./sys/*' --exclude='./dev/*' --exclude='./run/*' --exclude='./tmp/*' . \
               && : > "$STORE/.ok-read"; } |

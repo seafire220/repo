@@ -13,7 +13,8 @@ a data partition labelled companion-data holding the update and the device's dat
 start-up system's local-premount step with a made-up kernel command line.
 
 --contents only looks inside (no emulation, no root): the updater, the tools it brings, and its step in the
-start-up order are there.
+start-up order are there. --script FILE runs FILE in place of the start-up system's own copy of the updater
+(device/system-update/companion-system-update, to try a change without building an image).
 
 Otherwise it checks: the first start puts the new system in, keeping the device's own files and data and the running
 kernel's drivers, and leaves the guard for the new system's start; three more starts without the new system
@@ -52,6 +53,14 @@ def read(path):
     try:
         with open(path, encoding="utf-8") as f:
             return f.read()
+    except OSError:
+        return None
+
+
+def link(*path):
+    """Where a link points, or None if it is not a link."""
+    try:
+        return os.readlink(os.path.join(*path))
     except OSError:
         return None
 
@@ -116,6 +125,14 @@ def old_system(root, data_partition):
     write(os.path.join(root, "usr", "bin", "old-tool"), "#!/bin/sh\n", 0o755)
     write(os.path.join(root, "opt", "companion", "core", "companion", "VERSION"), "2026.11.20\n")
     os.makedirs(os.path.join(root, "boot"))
+    system_links(root, "Australia/Sydney")
+
+
+def system_links(root, zone):
+    """Links every Debian system has: etc/mtab into /proc (which the start-up system's own etc/mtab also is),
+    and the time zone, a link the device keeps as its own."""
+    os.symlink("../proc/self/mounts", os.path.join(root, "etc", "mtab"))
+    os.symlink("/usr/share/zoneinfo/" + zone, os.path.join(root, "etc", "localtime"))
 
 
 def new_tree(tree):
@@ -129,6 +146,7 @@ def new_tree(tree):
     write(os.path.join(tree, "opt", "companion", "core", "companion", "VERSION"), "2026.12.5\n")
     os.makedirs(os.path.join(tree, "var", "lib", "companion"))
     os.makedirs(os.path.join(tree, "boot"))
+    system_links(tree, "Etc/UTC")
 
 
 def bundle(store, tree, work):
@@ -154,11 +172,14 @@ def bundle(store, tree, work):
 
 
 class Check:
-    def __init__(self, startup, data_partition):
+    def __init__(self, startup, data_partition, script=None):
         self.data_partition = data_partition
         self.work = tempfile.mkdtemp(prefix="companion-startup-")
         self.loops, self.mounted, self.failed = [], [], 0
         self.initramfs = unpack(startup, os.path.join(self.work, "startup"))
+        if script:
+            shutil.copyfile(script, os.path.join(self.initramfs, "companion", "system-update"))
+            os.chmod(os.path.join(self.initramfs, "companion", "system-update"), 0o755)
         self.where = "data" if data_partition else "root"
 
     def partition(self, name, size_mb, label=None):
@@ -243,10 +264,12 @@ class Check:
         root = self.mount(self.root)
         self.check("its files replaced the old system's", os.path.isfile(os.path.join(root, "usr", "bin", "new-tool")) and
                    not os.path.exists(os.path.join(root, "usr", "bin", "old-tool")))
-        self.check("the device's own files kept (name, touch switch, identity)",
+        self.check("the device's own files kept (name, touch switch, identity, time zone)",
                    read(os.path.join(root, "etc", "hostname")) == "my-device\n" and
                    read(os.path.join(root, "etc", "default", "companion")) == "COMPANION_TOUCH=on\n" and
-                   read(os.path.join(root, "etc", "machine-id")) == "0123456789abcdef0123456789abcdef\n")
+                   read(os.path.join(root, "etc", "machine-id")) == "0123456789abcdef0123456789abcdef\n" and
+                   link(root, "etc", "localtime") == "/usr/share/zoneinfo/Australia/Sydney")
+        self.check("links into /proc put in as links (etc/mtab)", link(root, "etc", "mtab") == "../proc/self/mounts")
         self.check("the running kernel's drivers kept",
                    os.path.isfile(os.path.join(root, "usr", "lib", "modules", HOST_KERNEL, "driver.ko")))
         self.check("the mount points its partitions need are there",
@@ -273,7 +296,9 @@ class Check:
         self.check("the old system is back as it was", os.path.isfile(os.path.join(root, "usr", "bin", "old-tool")) and
                    not os.path.exists(os.path.join(root, "usr", "bin", "new-tool")) and
                    read(os.path.join(root, "opt", "companion", "core", "companion", "VERSION")) == "2026.11.20\n" and
-                   read(os.path.join(root, "etc", "hostname")) == "my-device\n")
+                   read(os.path.join(root, "etc", "hostname")) == "my-device\n" and
+                   link(root, "etc", "mtab") == "../proc/self/mounts" and
+                   link(root, "etc", "localtime") == "/usr/share/zoneinfo/Australia/Sydney")
         self.unmount(root)
         code, guard = self.start("console=tty1 root=%s rootwait quiet" % self.root)
         self.check("an ordinary start (no trigger) does nothing", code == 0 and not guard and self.state() == state)
@@ -310,6 +335,7 @@ def main():
     parser.add_argument("startup", help="the start-up system's file (initramfs_2712, initramfs8, uInitrd)")
     parser.add_argument("--data", action="store_true", help="the device keeps its data on a data partition (a Pi)")
     parser.add_argument("--contents", action="store_true", help="only look inside it")
+    parser.add_argument("--script", help="run this updater in place of the start-up system's own copy")
     args = parser.parse_args()
     if args.contents:
         try:
@@ -322,7 +348,7 @@ def main():
         return 1 if missing else 0
     if os.geteuid() != 0:
         raise SystemExit("run this with sudo")
-    check = Check(args.startup, args.data)
+    check = Check(args.startup, args.data, args.script)
     try:
         failed = check.go()
     finally:
