@@ -179,6 +179,8 @@ pub struct VrmPuppet {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Framing {
 	pub top: f32,
+	/// The head bone (about the jaw).
+	pub head: f32,
 	pub neck: f32,
 	pub chest: f32,
 	pub hips: f32,
@@ -225,6 +227,10 @@ impl VrmPuppet {
 			part_count: model.meshes.iter().map(|m| m.primitives.len()).sum(),
 			node_types: Vec::new(),
 			expressions: model.expressions.iter().map(|e| e.name.clone()).collect(),
+			// A 3D avatar's touch zones come from its bones, where the renderer draws them (touch.rs).
+			face: None,
+			head_area: None,
+			body_area: None,
 		};
 		let face = find_face(&model);
 		let morphs: Vec<Vec<f32>> = model.meshes.iter().map(|m| vec![0.0; m.target_count()]).collect();
@@ -376,7 +382,7 @@ impl VrmPuppet {
 				}
 			}
 		}
-		Framing { top, neck, chest, hips: hips.y, knees, feet, half_width }
+		Framing { top, head: head.y, neck, chest, hips: hips.y, knees, feet, half_width }
 	}
 
 	/// Pose the avatar from the stage's parameter values, and move its hair and clothes on by `dt`.

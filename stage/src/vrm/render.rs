@@ -185,6 +185,14 @@ pub enum Shot {
 }
 
 impl Shot {
+	pub fn name(self) -> &'static str {
+		match self {
+			Shot::Bust => "bust",
+			Shot::Upper => "upper",
+			Shot::Full => "full",
+		}
+	}
+
 	pub fn parse(s: &str) -> Option<Shot> {
 		match s {
 			"bust" => Some(Shot::Bust),
@@ -210,6 +218,8 @@ pub struct VrmRenderer {
 	pub shot: Shot,
 	/// How far the camera has pulled back for raised arms (1 = not at all), eased.
 	zoom: f32,
+	/// The camera of the last frame drawn: where things are on the screen (touch.rs).
+	view_proj: Mat4,
 	/// How far the view has grown upwards for hands raised above the head, in metres (eased).
 	lift: f32,
 	/// Bytes of texture uploaded, for the memory budget, and the largest side they were kept at.
@@ -468,6 +478,7 @@ impl VrmRenderer {
 				background: [0.06, 0.06, 0.08],
 				shot: Shot::Upper,
 				zoom: 1.0,
+				view_proj: Mat4::IDENTITY,
 				lift: 0.0,
 				texture_bytes,
 				texture_side: side,
@@ -533,6 +544,41 @@ impl VrmRenderer {
 		(proj * view, eye)
 	}
 
+	/// Where the avatar's head, face and body are on the screen in the last frame drawn, for touch: from its
+	/// head bone (and its eyes, if it has them) and the height of its head at rest (Framing), so heads of
+	/// any proportions, a child's or a grown-up's, get their own size; the body from the neck to the hips,
+	/// as wide as the shoulders. Turning the head does not move the boxes; leaning and swaying do.
+	pub fn touch_regions(&self, puppet: &VrmPuppet) -> crate::touch::Regions {
+		let m = &puppet.model;
+		let f = puppet.framing;
+		let at = |name: &str| m.bone(name).map(|n| puppet.rig.world_position(n));
+		let head = at("head").unwrap_or(Vec3::new(0.0, f.neck + 0.08, 0.0));
+		let neck = at("neck").unwrap_or(head - Vec3::new(0.0, 0.08, 0.0));
+		let hips = at("hips").unwrap_or(Vec3::new(0.0, f.hips, 0.0));
+		// From the head bone (about the jaw) to the top of the hair, at rest.
+		let hh = (f.top - f.head).clamp(0.08, 1.0);
+		let screen = |p: Vec3| -> (f32, f32) {
+			let c = self.view_proj * p.extend(1.0);
+			let w = if c.w.abs() > 1e-6 { c.w } else { 1e-6 };
+			((c.x / w + 1.0) * 0.5, (1.0 - c.y / w) * 0.5)
+		};
+		let rect = |centre: Vec3, half_w: f32, below: f32, above: f32| -> crate::touch::Rect {
+			let (x0, y1) = screen(centre + Vec3::new(-half_w, -below, 0.0));
+			let (x1, y0) = screen(centre + Vec3::new(half_w, above, 0.0));
+			[x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+		};
+		let face = rect(head, 0.3 * hh, 0.1 * hh, 0.55 * hh);
+		let head_box = rect(head, 0.52 * hh, 0.1 * hh, hh);
+		let shoulders = f.half_width.max(0.1);
+		let body_top = neck;
+		let body = rect(Vec3::new(body_top.x, hips.y, body_top.z), shoulders * 1.15, 0.5 * (neck.y - hips.y).abs(), (neck.y - hips.y).abs());
+		let eyes = match (at("leftEye"), at("rightEye")) {
+			(Some(a), Some(b)) => screen((a + b) * 0.5),
+			_ => screen(head + Vec3::new(0.0, 0.3 * hh, 0.0)),
+		};
+		crate::touch::Regions { head: head_box, face, body, eyes }
+	}
+
 	/// Draw at this fraction of the screen's resolution (1: full), scaled up to the screen.
 	pub fn set_scale(&mut self, scale: f32) {
 		self.scale = scale.clamp(0.25, 1.0);
@@ -582,6 +628,7 @@ impl VrmRenderer {
 
 	pub fn draw(&mut self, puppet: &mut VrmPuppet, background: Option<&crate::background::Background>) -> Result<(), String> {
 		let (view_proj, eye) = self.camera(puppet);
+		self.view_proj = view_proj;
 		let target = unsafe { self.target()? };
 		let gl = &self.gl;
 		let model = &puppet.model;

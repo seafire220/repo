@@ -25,7 +25,7 @@ use glam::Vec2;
 use glow::HasContext;
 
 use crate::live2d_motion::{parse_motion, IdleMotions, PoseGroups};
-use crate::puppet_info::{ParamInfo, PuppetInfo};
+use crate::puppet_info::{take_in, ParamInfo, PuppetInfo};
 
 /// Files larger than this are refused before reading.
 const MAX_FILE_BYTES: u64 = 256 << 20;
@@ -238,6 +238,19 @@ impl Features {
 	}
 }
 
+/// The meshes a model's own hit areas name, for those whose name has `word` in it ("head", "body"): what a
+/// model's maker marked as somewhere to touch or click (touch.rs).
+fn hit_area(index: &serde_json::Value, word: &str) -> Vec<String> {
+	index
+		.get("HitAreas")
+		.and_then(|h| h.as_array())
+		.into_iter()
+		.flatten()
+		.filter(|a| a.get("Name").and_then(|n| n.as_str()).is_some_and(|n| n.to_ascii_lowercase().contains(word)))
+		.filter_map(|a| a.get("Id").and_then(|i| i.as_str()).map(str::to_string))
+		.collect()
+}
+
 impl Live2dPuppet {
 	/// Load the model described by `path` (a `.model3.json`), with the files
 	/// it names beside it.
@@ -306,7 +319,8 @@ impl Live2dPuppet {
 		// Its own motions: the idle ones play under the device's movement.
 		let (idle, motion_groups) = load_idle_motions(&index, &base, &mut warnings);
 
-		let mut puppet = Self::describe(model, driver, physics, textures, path)?;
+		let hit_areas = (hit_area(&index, "head"), hit_area(&index, "body"));
+		let mut puppet = Self::describe(model, driver, physics, textures, path, hit_areas)?;
 		puppet.pose = pose;
 		puppet.idle = idle;
 		puppet.motion_groups = motion_groups;
@@ -325,6 +339,7 @@ impl Live2dPuppet {
 		physics: Option<PhysicsEngine>,
 		textures: Vec<PathBuf>,
 		path: &Path,
+		hit_areas: (Vec<String>, Vec<String>),
 	) -> Result<Self, String> {
 		let texcoord_buffer = model.texcoord_buffer().unwrap_or(&[]);
 		let index_buffer = model.index_buffer().unwrap_or(&[]);
@@ -392,17 +407,30 @@ impl Live2dPuppet {
 			.collect();
 
 		// Frame the character by where its meshes are at rest, as the stage
-		// does for Inochi2D puppets.
+		// does for Inochi2D puppets. For touch (touch.rs): where its face is (the mesh Character Studio
+		// names for it, or meshes named for the face), and the model's own head and body hit areas, which
+		// name a mesh each.
+		let (head_ids, body_ids) = hit_areas;
+		let made_face = model.artmeshes().into_iter().any(|m| m.id().ends_with("face_base"));
 		let mut bounds: Option<[f32; 4]> = None;
+		let (mut face, mut head_area, mut body_area) = (None, None, None);
 		for mesh in model.artmeshes() {
+			let id = mesh.id();
+			let is_face = if made_face { id.ends_with("face_base") } else { id.to_ascii_lowercase().contains("face") };
+			let (is_head, is_body) = (head_ids.iter().any(|h| h == id), body_ids.iter().any(|b| b == id));
 			if let Some(state) = driver.artmesh_state(mesh.uid()) {
 				for v in state.vertices {
 					let (x, y) = (origin[0] + ppu * v.x, origin[1] + ppu * v.y);
-					let b = bounds.get_or_insert([x, y, x, y]);
-					b[0] = b[0].min(x);
-					b[1] = b[1].min(y);
-					b[2] = b[2].max(x);
-					b[3] = b[3].max(y);
+					take_in(&mut bounds, x, y);
+					if is_face {
+						take_in(&mut face, x, y);
+					}
+					if is_head {
+						take_in(&mut head_area, x, y);
+					}
+					if is_body {
+						take_in(&mut body_area, x, y);
+					}
 				}
 			}
 		}
@@ -411,7 +439,17 @@ impl Live2dPuppet {
 			DrawNode::OffscreenPart(uid) => parts[*uid as usize].blend.is_advanced(),
 		});
 		let name = path.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(".model3.json").to_string());
-		let info = PuppetInfo { name, params, bounds, part_count: meshes.len(), node_types: Vec::new(), expressions: Vec::new() };
+		let info = PuppetInfo {
+			name,
+			params,
+			bounds,
+			part_count: meshes.len(),
+			node_types: Vec::new(),
+			expressions: Vec::new(),
+			face,
+			head_area,
+			body_area,
+		};
 		Ok(Self {
 			model,
 			driver,

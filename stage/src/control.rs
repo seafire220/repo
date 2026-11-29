@@ -30,6 +30,11 @@
 //! {"overlay": {"slot": "caption", "image": null}}
 //! {"screen": "dim"}
 //! {"model_motions": 0.5}
+//! {"touch_config": {"enabled": true, "character_touch": true, "effects": true, "rotation": 0}}
+//! {"touch_capture": {"modal": false, "panel": null, "pill": [0.32, 0.91, 0.68, 0.98], "edge_swipe": true}}
+//! {"touch_sim": {"phase": "down", "x": 0.5, "y": 0.2, "id": 1}}
+//! {"touch_fx": {"kind": "hearts", "x": 0.5, "y": 0.3}}
+//! {"shot": "bust"}
 //! {"live": {"head_yaw": 0.3, "smile": 0.6}}
 //! {"live": null}
 //! {"quit": true}
@@ -56,6 +61,13 @@
 //! the microphone-off sign), or with `"image": null` fades the slot out; `screen` dims the screen or
 //! makes it dark (`"on"`, `"dim"`, `"off"`). See overlay.rs.
 //!
+//! The touch edition (touch.rs, docs/39-touch-edition.md): `touch_config` turns touch on and says what it
+//! does (off until it is sent); `touch_capture` says where the core's on-screen controls are, in screen
+//! fractions; `touch_sim` is a finger, as the screen would send it (tests and the settings page's
+//! preview); `touch_fx` shows an effect (hearts, sparkles, celebrate or ripple) at a place. `shot` is how
+//! close the character is seen: "bust" (head and shoulders), "upper" or "full" (all of a 2D character;
+//! a 3D avatar's head to toe).
+//!
 //! `model_motions` is how much of a Live2D-format model's own idle motions shows, 0 (off) to 1 (as its
 //! artist made them). See live2d_motion.rs.
 //!
@@ -75,6 +87,8 @@ use serde_json::Value;
 
 use crate::behaviour::State;
 use crate::overlay::{self, Anchor, Screen};
+use crate::touch::{Phase as TouchPhase, Rect, TouchCapture, TouchConfig, TouchSample};
+use crate::vrm::render::Shot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -119,7 +133,7 @@ pub enum Command {
 	/// Play a VRM Animation clip once from this file (a VRM avatar trying one before it is kept).
 	TryAnimation(std::path::PathBuf),
 	/// Show a picture from the overlay folder in a slot, or (None) fade the slot out.
-	Overlay { slot: String, image: Option<String>, anchor: Anchor },
+	Overlay { slot: String, image: Option<String>, anchor: Anchor, look: overlay::Look },
 	/// Light the screen, dim it, or make it dark.
 	Screen(Screen),
 	/// How much of a Live2D-format model's own idle motions shows, 0 to 1.
@@ -128,6 +142,16 @@ pub enum Command {
 	Live(Vec<(usize, f32)>),
 	/// A picture behind the character, or none: `{"background": {"path": ..., "dim": 0.2}}`.
 	Background(Option<crate::background::Spec>),
+	/// Touch on or off, and what it does (the touch edition).
+	TouchConfig(TouchConfig),
+	/// Where the on-screen controls are.
+	TouchCapture(TouchCapture),
+	/// A finger, as if from the screen.
+	TouchSim(TouchSample),
+	/// An effect at a place: hearts, sparkles, celebrate or ripple.
+	TouchFx { kind: String, x: f32, y: f32 },
+	/// How close the character is seen.
+	Shot(Shot),
 	Quit,
 }
 
@@ -290,11 +314,82 @@ pub fn parse_line(line: &str) -> Result<(Option<f32>, Vec<Command>), String> {
 						"\"anchor\" is top, bottom, center, top_left, top_right, bottom_left or bottom_right",
 					)?,
 				};
-				out.push(Command::Overlay { slot: slot.to_string(), image, anchor });
+				let layer = match val.get("layer") {
+					None => 0,
+					Some(v) => v.as_i64().filter(|l| (-100..=100).contains(l)).ok_or("an overlay's \"layer\" is a whole number from -100 to 100")? as i32,
+				};
+				let slide = match val.get("slide") {
+					None => overlay::Slide::None,
+					Some(v) => v.as_str().and_then(overlay::Slide::parse).ok_or("an overlay's \"slide\" is none, up or down")?,
+				};
+				let scrim = match val.get("scrim") {
+					None => 0.0,
+					Some(v) => v
+						.as_f64()
+						.filter(|s| (0.0..=overlay::MAX_SCRIM as f64).contains(s))
+						.ok_or("an overlay's \"scrim\" is from 0 to 0.85")? as f32,
+				};
+				out.push(Command::Overlay { slot: slot.to_string(), image, anchor, look: overlay::Look { layer, slide, scrim } });
 			}
 			"screen" => {
 				out.push(Command::Screen(val.as_str().and_then(Screen::parse).ok_or("\"screen\" is on, dim or off")?))
 			}
+			"touch_config" => {
+				let obj = val.as_object().ok_or("\"touch_config\" is an object")?;
+				let mut config = TouchConfig::default();
+				for (name, field) in [("enabled", &mut config.enabled), ("character_touch", &mut config.character_touch), ("effects", &mut config.effects)] {
+					if let Some(v) = obj.get(name) {
+						*field = v.as_bool().ok_or(format!("\"touch_config\": \"{name}\" is true or false"))?;
+					}
+				}
+				if let Some(v) = obj.get("rotation") {
+					config.rotation = v
+						.as_u64()
+						.filter(|d| matches!(d, 0 | 90 | 180 | 270))
+						.ok_or("\"touch_config\": \"rotation\" is 0, 90, 180 or 270")? as u16;
+				}
+				out.push(Command::TouchConfig(config));
+			}
+			"touch_capture" => {
+				let obj = val.as_object().ok_or("\"touch_capture\" is an object")?;
+				let mut capture = TouchCapture::default();
+				if let Some(v) = obj.get("modal") {
+					capture.modal = v.as_bool().ok_or("\"touch_capture\": \"modal\" is true or false")?;
+				}
+				if let Some(v) = obj.get("edge_swipe") {
+					capture.edge_swipe = v.as_bool().ok_or("\"touch_capture\": \"edge_swipe\" is true or false")?;
+				}
+				capture.panel = rect(obj.get("panel"), "panel")?;
+				capture.pill = rect(obj.get("pill"), "pill")?;
+				out.push(Command::TouchCapture(capture));
+			}
+			"touch_sim" => {
+				let obj = val.as_object().ok_or("\"touch_sim\" is an object")?;
+				let phase = obj
+					.get("phase")
+					.and_then(Value::as_str)
+					.and_then(TouchPhase::parse)
+					.ok_or("\"touch_sim\": \"phase\" is down, move, up or cancel")?;
+				let at = |name: &str| -> Result<f32, String> {
+					obj.get(name)
+						.and_then(Value::as_f64)
+						.filter(|v| v.is_finite())
+						.map(|v| v.clamp(0.0, 1.0) as f32)
+						.ok_or(format!("\"touch_sim\": \"{name}\" is a number from 0 to 1"))
+				};
+				let id = obj.get("id").and_then(Value::as_u64).unwrap_or(1);
+				out.push(Command::TouchSim(TouchSample { id, phase, x: at("x")?, y: at("y")? }));
+			}
+			"touch_fx" => {
+				let obj = val.as_object().ok_or("\"touch_fx\" is an object")?;
+				let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("celebrate");
+				if !matches!(kind, "hearts" | "sparkles" | "celebrate" | "ripple") {
+					return Err("\"touch_fx\": \"kind\" is hearts, sparkles, celebrate or ripple".into());
+				}
+				let at = |name: &str, default: f64| obj.get(name).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, 1.0) as f32;
+				out.push(Command::TouchFx { kind: kind.to_string(), x: at("x", 0.5), y: at("y", 0.35) });
+			}
+			"shot" => out.push(Command::Shot(val.as_str().and_then(Shot::parse).ok_or("\"shot\" is bust, upper or full")?)),
 			"model_motions" => {
 				let v = val.as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or("\"model_motions\" is a number from 0 to 1")?;
 				out.push(Command::ModelMotions(v as f32))
@@ -427,6 +522,21 @@ pub fn spawn_socket(path: &Path, tx: Sender<Command>, events: Events) -> Result<
 	Ok(())
 }
 
+/// A rectangle in screen fractions, [left, top, right, bottom], or null.
+fn rect(val: Option<&Value>, name: &str) -> Result<Option<Rect>, String> {
+	let Some(v) = val.filter(|v| !v.is_null()) else { return Ok(None) };
+	let bad = || format!("\"touch_capture\": \"{name}\" is [left, top, right, bottom] in fractions of the screen, or null");
+	let list = v.as_array().filter(|a| a.len() == 4).ok_or_else(bad)?;
+	let mut r = [0.0f32; 4];
+	for (i, item) in list.iter().enumerate() {
+		r[i] = item.as_f64().filter(|v| v.is_finite()).ok_or_else(bad)? as f32;
+	}
+	if r[2] < r[0] || r[3] < r[1] {
+		return Err(bad());
+	}
+	Ok(Some(r))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -466,11 +576,16 @@ mod tests {
 	fn parses_overlay_and_screen_commands() {
 		assert_eq!(
 			parse_line(r#"{"overlay": {"slot": "caption", "image": "caption-3.png", "anchor": "bottom"}}"#).unwrap().1,
-			vec![Command::Overlay { slot: "caption".into(), image: Some("caption-3.png".into()), anchor: Anchor::Bottom }]
+			vec![Command::Overlay {
+				slot: "caption".into(),
+				image: Some("caption-3.png".into()),
+				anchor: Anchor::Bottom,
+				look: overlay::Look::default()
+			}]
 		);
 		assert_eq!(
 			parse_line(r#"{"overlay": {"slot": "mic-off", "image": null}}"#).unwrap().1,
-			vec![Command::Overlay { slot: "mic-off".into(), image: None, anchor: Anchor::Bottom }]
+			vec![Command::Overlay { slot: "mic-off".into(), image: None, anchor: Anchor::Bottom, look: overlay::Look::default() }]
 		);
 		assert_eq!(parse_line(r#"{"screen": "off"}"#).unwrap().1, vec![Command::Screen(Screen::Off)]);
 		assert_eq!(parse_line(r#"{"model_motions": 0.5}"#).unwrap().1, vec![Command::ModelMotions(0.5)]);
@@ -481,6 +596,54 @@ mod tests {
 			r#"{"overlay": {"slot": "caption", "image": "/run/x.png"}}"#,
 			r#"{"overlay": {"slot": "caption", "image": "a.png", "anchor": "middle"}}"#,
 			r#"{"screen": "sleep"}"#,
+			r#"{"overlay": {"slot": "caption", "image": "a.png", "slide": "left"}}"#,
+			r#"{"overlay": {"slot": "caption", "image": "a.png", "scrim": 0.99}}"#,
+			r#"{"overlay": {"slot": "caption", "image": "a.png", "layer": 500}}"#,
+		] {
+			assert!(parse_line(bad).is_err(), "{bad}");
+		}
+		assert_eq!(
+			parse_line(r#"{"overlay": {"slot": "touch-dock", "image": "dock-1.png", "anchor": "bottom", "layer": 30, "slide": "up", "scrim": 0.45}}"#)
+				.unwrap()
+				.1,
+			vec![Command::Overlay {
+				slot: "touch-dock".into(),
+				image: Some("dock-1.png".into()),
+				anchor: Anchor::Bottom,
+				look: overlay::Look { layer: 30, slide: overlay::Slide::Up, scrim: 0.45 },
+			}]
+		);
+	}
+
+	#[test]
+	fn parses_touch_commands() {
+		assert_eq!(
+			parse_line(r#"{"touch_config": {"enabled": true, "character_touch": false, "rotation": 180}}"#).unwrap().1,
+			vec![Command::TouchConfig(TouchConfig { enabled: true, character_touch: false, effects: true, rotation: 180 })]
+		);
+		assert_eq!(
+			parse_line(r#"{"touch_capture": {"modal": true, "panel": [0.05, 0.5, 0.95, 0.98], "pill": null, "edge_swipe": false}}"#).unwrap().1,
+			vec![Command::TouchCapture(TouchCapture { modal: true, panel: Some([0.05, 0.5, 0.95, 0.98]), pill: None, edge_swipe: false })]
+		);
+		assert_eq!(
+			parse_line(r#"{"touch_sim": {"phase": "down", "x": 0.5, "y": 1.4, "id": 7}}"#).unwrap().1,
+			vec![Command::TouchSim(TouchSample { id: 7, phase: TouchPhase::Down, x: 0.5, y: 1.0 })]
+		);
+		assert_eq!(
+			parse_line(r#"{"touch_fx": {"kind": "hearts", "x": 0.5, "y": 0.3}}"#).unwrap().1,
+			vec![Command::TouchFx { kind: "hearts".into(), x: 0.5, y: 0.3 }]
+		);
+		assert_eq!(parse_line(r#"{"shot": "bust"}"#).unwrap().1, vec![Command::Shot(Shot::Bust)]);
+		for bad in [
+			r#"{"touch_config": {"enabled": "yes"}}"#,
+			r#"{"touch_config": {"rotation": 45}}"#,
+			r#"{"touch_config": true}"#,
+			r#"{"touch_capture": {"panel": [0.9, 0.5, 0.1, 0.8]}}"#,
+			r#"{"touch_capture": {"pill": [0.1, 0.2]}}"#,
+			r#"{"touch_sim": {"phase": "hover", "x": 0.5, "y": 0.5}}"#,
+			r#"{"touch_sim": {"phase": "down", "x": "left", "y": 0.5}}"#,
+			r#"{"touch_fx": {"kind": "fireworks"}}"#,
+			r#"{"shot": "wide"}"#,
 		] {
 			assert!(parse_line(bad).is_err(), "{bad}");
 		}

@@ -10,6 +10,7 @@ mod behaviour;
 mod capture;
 mod control;
 mod director;
+mod fx;
 mod live;
 mod live2d;
 mod live2d_motion;
@@ -20,6 +21,7 @@ mod overrides;
 mod puppet_info;
 mod smooth;
 mod speech;
+mod touch;
 mod vrm;
 mod window;
 
@@ -577,20 +579,60 @@ struct StageApp {
 	own_strength: f32,
 	own_share: smooth::Spring,
 	own_channels: std::collections::HashMap<String, usize>,
+	/// The touch edition: fingers on the screen (touch.rs) and the effects where they touch (fx.rs; drawn
+	/// once the core turns touch on).
+	touch: touch::TouchEngine,
+	fx: fx::FxState,
+	fx_renderer: Option<fx::FxRenderer>,
+	/// A 2D character's head, face and body in its own units (for touch, and for a nearer shot).
+	touch_boxes: Option<(touch::Rect, touch::Rect, touch::Rect)>,
+	/// How near a 2D character is seen (`shot`; None: all of it), and the view the camera shows now,
+	/// easing to it.
+	shot_2d: Option<Shot>,
+	view_now: Option<[f32; 4]>,
+	/// How loud the person speaking is (for the listening light).
+	heard: f32,
 }
 
 impl StageApp {
-	/// Scale and centre the puppet so all of it is visible.
-	fn fit_camera(&mut self) {
-		let Some((renderer, _)) = &mut self.on_window else {
-			return;
-		};
+	/// A 2D character's camera: pixels per unit of the character, and the point (in its units) in the
+	/// middle of the screen, so all of the view shows.
+	fn camera_2d(&self) -> (f32, Vec2) {
 		let (w, h) = (self.width.max(1) as f32, self.height.max(1) as f32);
-		let (scale, centre) = match self.opts.view.or(self.info.bounds) {
+		match self.view_now.or(self.opts.view).or(self.info.bounds) {
 			Some([x0, y0, x1, y1]) if x1 > x0 && y1 > y0 => {
 				(0.94 * (w / (x1 - x0)).min(h / (y1 - y0)), Vec2::new((x0 + x1) * 0.5, (y0 + y1) * 0.5))
 			}
 			_ => (0.15, Vec2::ZERO),
+		}
+	}
+
+	/// What a 2D character's camera is to show for the shot asked for: all of it, or nearer its head
+	/// (from the waist up, or the head and shoulders), never past its edges.
+	fn view_target(&self) -> Option<[f32; 4]> {
+		let whole = self.opts.view.or(self.info.bounds);
+		let (Some(shot), Some((head, _, _)), Some(b)) = (self.shot_2d, self.touch_boxes, self.info.bounds) else {
+			return whole;
+		};
+		let (w, h) = (head[2] - head[0], head[3] - head[1]);
+		let (half, below) = match shot {
+			Shot::Full => return whole,
+			Shot::Upper => (1.5 * w, 2.6 * h),
+			Shot::Bust => (0.9 * w, 1.15 * h),
+		};
+		let cx = (head[0] + head[2]) * 0.5;
+		let view = [(cx - half).max(b[0]), (head[1] - 0.08 * h).max(b[1]), (cx + half).min(b[2]), (head[3] + below).min(b[3])];
+		if view[2] - view[0] < 1.0 || view[3] - view[1] < 1.0 {
+			return whole;
+		}
+		Some(view)
+	}
+
+	/// Scale and centre the puppet so all of it (or the shot asked for) is visible.
+	fn fit_camera(&mut self) {
+		let (scale, centre) = self.camera_2d();
+		let Some((renderer, _)) = &mut self.on_window else {
+			return;
 		};
 		match renderer {
 			Renderer::Inox(r) => {
@@ -632,6 +674,58 @@ impl StageApp {
 		}
 	}
 
+	/// A finger on the screen (from the window, or a `touch_sim` command).
+	fn on_touch(&mut self, sample: touch::TouchSample) {
+		let sleeping = self.overlays.as_ref().is_some_and(|o| o.screen() != overlay::Screen::On);
+		let out = self.touch.on_sample(sample, sleeping, &mut self.fx);
+		self.touch_output(out);
+	}
+
+	/// Do what a touch asks: light the screen, wake the character, play its reaction, tell the core.
+	fn touch_output(&mut self, out: touch::TouchOutput) {
+		if out.wake_screen {
+			if let Some(o) = &mut self.overlays {
+				if o.screen() != overlay::Screen::On {
+					o.set_screen(overlay::Screen::On);
+					self.events.emit(json!({"event": "screen", "screen": "on", "cause": "touch"}));
+				}
+			}
+		}
+		if out.poke_director {
+			let reactions = self.director.poke();
+			self.react(&reactions);
+		}
+		for name in &out.reactions {
+			if self.motion.react(name) {
+				self.events.emit(json!({"event": "gesture", "name": name, "cause": "touch"}));
+			}
+		}
+		if out.blink {
+			self.behaviour.blink_now();
+		}
+		for event in out.events {
+			self.events.emit(event);
+		}
+	}
+
+	/// Where the character's head, face and body are on the screen now (for touch).
+	fn update_regions(&mut self) {
+		if !self.touch.config().enabled {
+			return;
+		}
+		let regions = match (&self.on_window, &self.puppet) {
+			(Some((Renderer::Vrm(r), _)), Puppet::Vrm(p)) => Some(r.touch_regions(p)),
+			(Some(_), _) => self.touch_boxes.map(|boxes| {
+				let (scale, centre) = self.camera_2d();
+				touch::Regions::from_boxes(boxes, (centre.x, centre.y), scale, self.width.max(1) as f32, self.height.max(1) as f32)
+			}),
+			_ => None,
+		};
+		if let Some(r) = regions {
+			self.touch.set_regions(r);
+		}
+	}
+
 	fn handle(&mut self, command: Command) {
 		match command {
 			Command::Mouth(level) => self.behaviour.set_mouth(level),
@@ -651,7 +745,10 @@ impl StageApp {
 				let reactions = self.director.poke();
 				self.react(&reactions);
 			}
-			Command::Heard(level) => self.director.hear(level),
+			Command::Heard(level) => {
+				self.heard = level;
+				self.director.hear(level);
+			}
 			Command::Temperament(energy, expressiveness) => {
 				self.director.set_temperament(energy, expressiveness);
 				self.motion.set_expressiveness(expressiveness);
@@ -730,7 +827,7 @@ impl StageApp {
 				self.motion.set_face(index.is_none());
 			}
 			Command::TryAnimation(path) => self.try_animation(&path),
-			Command::Overlay { slot, image, anchor } => self.overlay(&slot, image.as_deref(), anchor),
+			Command::Overlay { slot, image, anchor, look } => self.overlay(&slot, image.as_deref(), anchor, look),
 			Command::Screen(screen) => {
 				if let Some(overlays) = &mut self.overlays {
 					if overlays.screen() != screen {
@@ -755,12 +852,45 @@ impl StageApp {
 					}
 				}
 			}
+			Command::TouchConfig(config) => {
+				self.touch.set_config(config);
+				let effects = config.enabled && config.effects;
+				self.fx.set_enabled(effects);
+				if effects && self.fx_renderer.is_none() {
+					if let Some((_, aux)) = &self.on_window {
+						match fx::FxRenderer::new(aux) {
+							Ok(r) => self.fx_renderer = Some(r),
+							Err(e) => self.events.emit(json!({"event": "warning", "message": format!("touch effects cannot be shown: {e}")})),
+						}
+					}
+				}
+				self.update_regions();
+				self.events.emit(json!({
+					"event": "touch_config",
+					"enabled": config.enabled,
+					"character_touch": config.character_touch,
+					"effects": effects && self.fx_renderer.is_some(),
+					"regions": self.touch.regions().json(),
+				}));
+			}
+			Command::TouchCapture(capture) => self.touch.set_capture(capture),
+			Command::TouchSim(sample) => self.on_touch(sample),
+			Command::TouchFx { kind, x, y } => {
+				self.fx.spawn(&kind, x, y);
+			}
+			Command::Shot(shot) => {
+				match &mut self.on_window {
+					Some((Renderer::Vrm(r), _)) => r.shot = shot,
+					_ => self.shot_2d = Some(shot),
+				}
+				self.events.emit(json!({"event": "shot", "shot": shot.name()}));
+			}
 			Command::Quit => self.quit = true,
 		}
 	}
 
 	/// Show a picture from the overlay folder in a slot, or fade the slot out.
-	fn overlay(&mut self, slot: &str, image: Option<&str>, anchor: overlay::Anchor) {
+	fn overlay(&mut self, slot: &str, image: Option<&str>, anchor: overlay::Anchor, look: overlay::Look) {
 		let (Some(overlays), Some((_, aux))) = (&mut self.overlays, &self.on_window) else {
 			self.events.emit(json!({"event": "error", "message": "pictures cannot be shown over this character"}));
 			return;
@@ -773,7 +903,7 @@ impl StageApp {
 			self.events.emit(json!({"event": "error", "message": "the stage has no overlay folder (--overlays)"}));
 			return;
 		};
-		let shown = overlay::load(folder, name).and_then(|picture| overlays.show(aux, slot, anchor, picture));
+		let shown = overlay::load(folder, name).and_then(|picture| overlays.show(aux, slot, anchor, look, picture));
 		if let Err(e) = shown {
 			self.events.emit(json!({"event": "error", "message": e}));
 		}
@@ -852,6 +982,12 @@ impl StageApp {
 			"draw_ms": per_frame(self.draw_time),
 			"screen": screen,
 			"overlays": showing,
+			// The touch edition: where the character is on the screen, and whether a finger is on it.
+			"touch": if self.touch.config().enabled {
+				json!({"regions": self.touch.regions().json(), "touching": self.touch.touching(), "effects": self.fx.count()})
+			} else {
+				serde_json::Value::Null
+			},
 			"own_motion": match &self.puppet {
 				Puppet::Live2d(p) if self.own_strength > 0.0 => p.idle.as_ref().and_then(|i| i.current()).map(str::to_string),
 				_ => None,
@@ -1075,6 +1211,11 @@ impl App for StageApp {
 		self.fit_camera();
 	}
 
+	fn touch(&mut self, id: u64, phase: touch::Phase, x: f64, y: f64) {
+		let (w, h) = (self.width.max(1) as f64, self.height.max(1) as f64);
+		self.on_touch(touch::TouchSample { id, phase, x: (x / w) as f32, y: (y / h) as f32 });
+	}
+
 	fn draw(&mut self) -> bool {
 		if self.quit {
 			return false;
@@ -1094,6 +1235,24 @@ impl App for StageApp {
 		for command in pending {
 			self.handle(command);
 		}
+		let touched = self.touch.tick(dt, &mut self.fx);
+		self.touch_output(touched);
+		// A 2D character's camera eases to the shot asked for.
+		if let Some(target) = self.view_target() {
+			let now = self.view_now.or(self.opts.view).or(self.info.bounds).unwrap_or(target);
+			if now != target {
+				let k = 1.0 - (-dt / 0.2).exp();
+				let mut next = [0.0; 4];
+				for i in 0..4 {
+					next[i] = now[i] + (target[i] - now[i]) * k;
+				}
+				if (0..4).all(|i| (target[i] - next[i]).abs() < 0.5) {
+					next = target;
+				}
+				self.view_now = Some(next);
+				self.fit_camera();
+			}
+		}
 		if let (Some(overlays), Some((_, aux))) = (&mut self.overlays, &self.on_window) {
 			overlays.update(aux, dt);
 		}
@@ -1105,6 +1264,10 @@ impl App for StageApp {
 					aux.clear(glow::COLOR_BUFFER_BIT);
 					let [r, g, b] = self.opts.background;
 					aux.clear_color(r, g, b, 1.0);
+				}
+				// Pictures that show over the dark (a night clock), if the core shows any.
+				if let Some(overlays) = &self.overlays {
+					overlays.draw_top(aux, self.width, self.height);
 				}
 			}
 			self.capture();
@@ -1164,7 +1327,13 @@ impl App for StageApp {
 			}
 		}
 		self.speech.apply(dt, self.behaviour.state() == State::Speaking, &mut pose);
+		// The eyes following a finger, and the look of being stroked (the touch edition).
+		self.touch.apply_pose(&mut pose);
 		self.live.apply(dt, &mut pose);
+		if self.fx.enabled() {
+			let level = if self.behaviour.state() == State::Listening { self.heard } else { pose.mouth_open };
+			self.fx.update(dt, self.behaviour.state(), level, self.touch.ui_covering_bottom());
+		}
 		let mut values = self.mapper.resolve(&pose);
 		self.own_motion(dt, direction.resting, &mut values);
 		self.overrides.apply(dt, &mut values);
@@ -1221,8 +1390,19 @@ impl App for StageApp {
 			}
 			_ => unreachable!("the renderer is made for the puppet's format"),
 		}
+		// Effects over the character and under the controls; the controls; ripples over them; the veil.
+		let effects = self.fx_renderer.as_ref().filter(|_| self.fx.enabled());
+		if let Some(r) = effects {
+			r.draw_under_ui(aux, &self.fx, self.width, self.height);
+		}
 		if let Some(overlays) = &self.overlays {
-			overlays.draw(aux, self.width, self.height);
+			overlays.draw_under(aux, self.width, self.height);
+		}
+		if let Some(r) = effects {
+			r.draw_over_ui(aux, &self.fx, self.width, self.height);
+		}
+		if let Some(overlays) = &self.overlays {
+			overlays.draw_top(aux, self.width, self.height);
 		}
 		self.update_time += posed.duration_since(started).as_secs_f64();
 		self.draw_time += posed.elapsed().as_secs_f64();
@@ -1235,6 +1415,7 @@ impl App for StageApp {
 		if let Some(step) = self.watchdog.as_mut().and_then(|w| w.frame(real, self.t)) {
 			self.step_down(step);
 		}
+		self.update_regions();
 		self.heartbeat(now);
 
 		if let Some(limit) = self.opts.exit_after {
@@ -1398,6 +1579,7 @@ fn run(mut opts: Options) -> Result<(), String> {
 		(Puppet::Vrm(_), _, None) => Some(Watchdog::new(0)),
 		_ => None,
 	};
+	let touch_boxes = info.touch_boxes();
 	let app = StageApp {
 		overrides: Overrides::new(&info.params),
 		live: live::Live::default(),
@@ -1434,6 +1616,13 @@ fn run(mut opts: Options) -> Result<(), String> {
 		own_strength,
 		own_share: smooth::Spring::new(own_strength, 0.6),
 		own_channels,
+		touch: touch::TouchEngine::new(),
+		fx: fx::FxState::new(0x5eed_7a11),
+		fx_renderer: None,
+		touch_boxes,
+		shot_2d: None,
+		view_now: None,
+		heard: 0.0,
 	};
 	frame.run(app).map_err(|e| format!("stage stopped: {e}"))
 }

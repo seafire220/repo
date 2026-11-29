@@ -9,7 +9,7 @@ use std::ffi::CString;
 use std::num::NonZeroU32;
 
 use raw_window_handle::HasWindowHandle;
-use winit::event::{Event, WindowEvent};
+use winit::event::{ElementState, Event, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::EventLoop;
 use winit::window::{Window, WindowAttributes};
 
@@ -36,6 +36,9 @@ pub trait App {
 	fn resize(&mut self, width: u32, height: u32);
 	/// Draw one frame. Return false to exit.
 	fn draw(&mut self) -> bool;
+	/// A finger on the screen, or the mouse with its left button down (finger 0): where, in pixels from
+	/// the window's top-left corner (touch.rs).
+	fn touch(&mut self, _id: u64, _phase: crate::touch::Phase, _x: f64, _y: f64) {}
 }
 
 pub struct AppFrame {
@@ -110,6 +113,9 @@ impl AppFrame {
 
 	pub fn run<A: App + 'static>(mut self, mut app: A) -> Result<(), Box<dyn Error>> {
 		let mut state = None;
+		// The mouse, as one finger while its left button is down (a computer trying the touch edition).
+		let mut cursor = (0.0f64, 0.0f64);
+		let mut pressed = false;
 
 		// winit 0.30 still offers this closure form (its new form is a trait); it keeps this loop as it was.
 		#[allow(deprecated)]
@@ -164,6 +170,36 @@ impl AppFrame {
 					}
 				}
 				WindowEvent::CloseRequested => window_target.exit(),
+				WindowEvent::Touch(t) => {
+					use crate::touch::Phase;
+					let phase = match t.phase {
+						TouchPhase::Started => Phase::Down,
+						TouchPhase::Moved => Phase::Move,
+						TouchPhase::Ended => Phase::Up,
+						TouchPhase::Cancelled => Phase::Cancel,
+					};
+					app.touch(t.id.wrapping_add(1), phase, t.location.x, t.location.y);
+				}
+				WindowEvent::CursorMoved { position, .. } => {
+					cursor = (position.x, position.y);
+					if pressed {
+						app.touch(0, crate::touch::Phase::Move, cursor.0, cursor.1);
+					}
+				}
+				WindowEvent::MouseInput { state: button_state, button: MouseButton::Left, .. } => {
+					let down = button_state == ElementState::Pressed;
+					if down != pressed {
+						pressed = down;
+						let phase = if down { crate::touch::Phase::Down } else { crate::touch::Phase::Up };
+						app.touch(0, phase, cursor.0, cursor.1);
+					}
+				}
+				WindowEvent::CursorLeft { .. } => {
+					if pressed {
+						pressed = false;
+						app.touch(0, crate::touch::Phase::Cancel, cursor.0, cursor.1);
+					}
+				}
 				_ => (),
 			},
 			Event::AboutToWait => {

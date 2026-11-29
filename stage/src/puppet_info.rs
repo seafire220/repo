@@ -22,6 +22,56 @@ pub struct PuppetInfo {
 	pub node_types: Vec<String>,
 	/// The model's own expressions, by name (Live2D-format models only).
 	pub expressions: Vec<String>,
+	/// Where its face and head are, in puppet units, for touch (touch.rs): the face is the part Character
+	/// Studio names "face_base" (or a Live2D-format model's own "Head" hit area, or meshes named for the face);
+	/// the head is worked out from the face (touch_boxes). None where nothing says.
+	pub face: Option<[f32; 4]>,
+	/// A Live2D-format model's own head and body hit areas, if it has them.
+	pub head_area: Option<[f32; 4]>,
+	pub body_area: Option<[f32; 4]>,
+}
+
+/// Grow `b` to take in the point.
+pub fn take_in(b: &mut Option<[f32; 4]>, x: f32, y: f32) {
+	let b = b.get_or_insert([x, y, x, y]);
+	b[0] = b[0].min(x);
+	b[1] = b[1].min(y);
+	b[2] = b[2].max(x);
+	b[3] = b[3].max(y);
+}
+
+impl PuppetInfo {
+	/// The head, the face and the body, in puppet units (y down): from the model's own hit areas where it has
+	/// them; else the head from the face (as Character Studio's characters have one: the face's width 2.6 times
+	/// over, a little above its middle, as the tools frame a head); else the top fifth of the figure, with the
+	/// face as the head's lower part. None without a size.
+	pub fn touch_boxes(&self) -> Option<([f32; 4], [f32; 4], [f32; 4])> {
+		let [x0, y0, x1, y1] = self.bounds?;
+		if x1 <= x0 || y1 <= y0 {
+			return None;
+		}
+		let head = if let Some(h) = self.head_area {
+			h
+		} else if let Some([fx0, fy0, fx1, fy1]) = self.face {
+			let size = (fx1 - fx0).max(fy1 - fy0) * 2.6;
+			let (cx, cy) = ((fx0 + fx1) * 0.5, (fy0 + fy1) * 0.5 - 0.1 * size);
+			[cx - size * 0.5, (cy - size * 0.5).max(y0), cx + size * 0.5, cy + size * 0.5]
+		} else {
+			let size = (y1 - y0) * 0.2;
+			let cx = (x0 + x1) * 0.5;
+			[cx - size * 0.55, y0, cx + size * 0.55, y0 + size]
+		};
+		let face = self.face.unwrap_or_else(|| {
+			let (w, h) = (head[2] - head[0], head[3] - head[1]);
+			[head[0] + 0.15 * w, head[1] + 0.4 * h, head[2] - 0.15 * w, head[3]]
+		});
+		let body = self.body_area.unwrap_or_else(|| {
+			let w = (head[2] - head[0]) * 1.4;
+			let cx = (head[0] + head[2]) * 0.5;
+			[(cx - w).max(x0), head[3], (cx + w).min(x1), y1]
+		});
+		Some((head, face, body))
+	}
 }
 
 const MAGIC: &[u8; 8] = b"TRNSRTS\0";
@@ -38,6 +88,7 @@ fn pair(v: Option<&Value>) -> [f32; 2] {
 }
 
 fn walk(node: &Value, pos: [f32; 2], scale: [f32; 2], info: &mut PuppetInfo, bounds: &mut Option<[f32; 4]>) {
+	let face = node.get("name").and_then(Value::as_str).is_some_and(|n| n.ends_with("face_base"));
 	let ty = node.get("type").and_then(Value::as_str).unwrap_or("Node").to_string();
 	if !info.node_types.contains(&ty) {
 		info.node_types.push(ty.clone());
@@ -64,11 +115,10 @@ fn walk(node: &Value, pos: [f32; 2], scale: [f32; 2], info: &mut PuppetInfo, bou
 				if let (Some(x), Some(y)) = (xy.first().and_then(Value::as_f64), xy.get(1).and_then(Value::as_f64)) {
 					let wx = pos[0] + scale[0] * x as f32;
 					let wy = pos[1] + scale[1] * y as f32;
-					let b = bounds.get_or_insert([wx, wy, wx, wy]);
-					b[0] = b[0].min(wx);
-					b[1] = b[1].min(wy);
-					b[2] = b[2].max(wx);
-					b[3] = b[3].max(wy);
+					take_in(bounds, wx, wy);
+					if face {
+						take_in(&mut info.face, wx, wy);
+					}
 				}
 			}
 		}
@@ -168,6 +218,11 @@ mod tests {
 		assert_eq!(info.part_count, 1);
 		// part origin = 10 + 2*1 = 12, 20 + 2*1 = 22; verts scaled by 2
 		assert_eq!(info.bounds, Some([2.0, 12.0, 22.0, 32.0]));
+		assert_eq!(info.face, None, "no part is named for the face");
+		let (head, face, body) = info.touch_boxes().unwrap();
+		assert!(head[1] == 12.0 && head[3] == 16.0, "the top fifth of the figure: {head:?}");
+		assert!(face[1] > head[1] && face[3] == head[3], "the face is the head's lower part");
+		assert!(body[1] == head[3] && body[3] == 32.0);
 		assert!(unsupported_node_types(&info).is_empty());
 	}
 

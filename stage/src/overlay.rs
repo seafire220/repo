@@ -10,6 +10,18 @@
 //! {"screen": "dim"}        ("on", "dim" or "off")
 //! ```
 //!
+//! The touch edition's controls (docs/39-touch-edition.md) add to a picture where it sits among the
+//! others and how it comes and goes:
+//!
+//! ```text
+//! {"overlay": {"slot": "touch-dock", "image": "dock-3.png", "anchor": "bottom", "layer": 30, "slide": "up", "scrim": 0.45}}
+//! ```
+//!
+//! Pictures are drawn in order of `layer` (0 unless given; -100 to 100), those from 80 up over the
+//! dimmed or dark screen's veil (the night clock, or a control shown while the screen is dim); `slide`
+//! ("up" or "down") moves a picture in as it fades in, and `scrim` darkens the screen behind it (0 to
+//! 0.85, with the picture's fade).
+//!
 //! A slot shows one picture at a time: a new one replaces the old at once, and a slot fades in from
 //! nothing and out to nothing. Pictures are drawn at their own size in pixels (the core makes them
 //! for the screen's size, which the stage reports), made smaller only if they would not fit.
@@ -104,6 +116,40 @@ impl Screen {
 	}
 }
 
+/// How a picture comes and goes, and where it sits among the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+	pub layer: i32,
+	pub slide: Slide,
+	pub scrim: f32,
+}
+
+/// Which way a picture slides in as it fades in (and out as it fades out).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Slide {
+	#[default]
+	None,
+	/// Up from a little below (a sheet from the bottom).
+	Up,
+	/// Down from a little above (a banner at the top).
+	Down,
+}
+
+impl Slide {
+	pub fn parse(name: &str) -> Option<Self> {
+		match name {
+			"none" => Some(Self::None),
+			"up" => Some(Self::Up),
+			"down" => Some(Self::Down),
+			_ => None,
+		}
+	}
+}
+
+/// Pictures from this layer up show over the veil.
+pub const TOP_LAYER: i32 = 80;
+pub const MAX_SCRIM: f32 = 0.85;
+
 /// How dark "dim" is: the character can still be made out in a dark room.
 pub const DIM_VEIL: f32 = 0.72;
 const FADE: f32 = 0.18; // seconds for a picture to fade in or out
@@ -150,6 +196,7 @@ struct Picture {
 
 struct Slot {
 	anchor: Anchor,
+	look: Look,
 	picture: Option<Picture>,
 	alpha: f32,
 	visible: bool,
@@ -296,7 +343,7 @@ impl Overlays {
 	}
 
 	/// Show a picture in a slot (replacing the one there).
-	pub fn show(&mut self, gl: &glow::Context, slot: &str, anchor: Anchor, (w, h, rgba): (u32, u32, Vec<u8>)) -> Result<(), String> {
+	pub fn show(&mut self, gl: &glow::Context, slot: &str, anchor: Anchor, look: Look, (w, h, rgba): (u32, u32, Vec<u8>)) -> Result<(), String> {
 		let texture = unsafe {
 			let saved = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
 			let texture = gl.create_texture()?;
@@ -310,11 +357,12 @@ impl Overlays {
 			gl.bind_texture(glow::TEXTURE_2D, saved);
 			texture
 		};
-		let entry = self.slots.entry(slot.to_string()).or_insert(Slot { anchor, picture: None, alpha: 0.0, visible: false });
+		let entry = self.slots.entry(slot.to_string()).or_insert(Slot { anchor, look, picture: None, alpha: 0.0, visible: false });
 		if let Some(old) = entry.picture.take() {
 			unsafe { gl.delete_texture(old.texture) };
 		}
 		entry.anchor = anchor;
+		entry.look = Look { scrim: look.scrim.clamp(0.0, MAX_SCRIM), ..look };
 		entry.picture = Some(Picture { texture, width: w, height: h });
 		entry.visible = true;
 		Ok(())
@@ -360,13 +408,26 @@ impl Overlays {
 		}
 	}
 
-	/// Draw the pictures over whatever is on the screen, then the veil (pictures stay under the veil:
-	/// the screen dims as a whole). Does nothing, and costs nothing, when nothing shows.
-	pub fn draw(&self, gl: &glow::Context, width: u32, height: u32) {
-		let pictures: Vec<&Slot> = self.slots.values().filter(|s| s.alpha > 0.0 && s.picture.is_some()).collect();
-		if pictures.is_empty() && self.veil <= 0.0 {
+	/// The pictures under the veil, in order of their layers (the touch edition's effects go between
+	/// these and the veil), drawn over whatever is on the screen. Then draw_top. Each does nothing, and
+	/// costs nothing, when nothing shows.
+	pub fn draw_under(&self, gl: &glow::Context, width: u32, height: u32) {
+		self.draw_pictures(gl, width, height, false, |layer| layer < TOP_LAYER);
+	}
+
+	/// The veil (the screen dimmed or dark), then the pictures from TOP_LAYER up.
+	pub fn draw_top(&self, gl: &glow::Context, width: u32, height: u32) {
+		self.draw_pictures(gl, width, height, true, |layer| layer >= TOP_LAYER);
+	}
+
+	fn draw_pictures(&self, gl: &glow::Context, width: u32, height: u32, veil: bool, which: impl Fn(i32) -> bool) {
+		let mut pictures: Vec<&Slot> = self.slots.values().filter(|s| s.alpha > 0.0 && s.picture.is_some() && which(s.look.layer)).collect();
+		let veil = if veil { self.veil } else { 0.0 };
+		if pictures.is_empty() && veil <= 0.0 {
 			return;
 		}
+		// By layer; slots of one layer in the order of their names (a stable sort).
+		pictures.sort_by_key(|s| s.look.layer);
 		let (sw, sh) = (width.max(1) as f32, height.max(1) as f32);
 		unsafe {
 			let saved = Saved::take(gl);
@@ -383,26 +444,50 @@ impl Overlays {
 			gl.uniform_2_f32(self.u_screen.as_ref(), sw, sh);
 			gl.active_texture(glow::TEXTURE0);
 			gl.uniform_1_i32(self.u_tex.as_ref(), 0);
+			if veil > 0.0 {
+				gl.uniform_1_i32(self.u_textured.as_ref(), 0);
+				gl.uniform_4_f32(self.u_color.as_ref(), 0.0, 0.0, 0.0, veil);
+				gl.uniform_4_f32(self.u_rect.as_ref(), 0.0, 0.0, sw, sh);
+				gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+			}
 			for slot in pictures {
 				let picture = slot.picture.as_ref().unwrap();
+				let ease = ease_out(slot.alpha);
+				if slot.look.scrim > 0.0 {
+					gl.uniform_1_i32(self.u_textured.as_ref(), 0);
+					gl.uniform_4_f32(self.u_color.as_ref(), 0.03, 0.04, 0.07, slot.look.scrim * ease);
+					gl.uniform_4_f32(self.u_rect.as_ref(), 0.0, 0.0, sw, sh);
+					gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+				}
 				// Drawn at its own size; smaller only if it would not fit.
 				let fit = (sw * 0.96 / picture.width as f32).min(sh * 0.96 / picture.height as f32).min(1.0);
 				let (w, h) = (picture.width as f32 * fit, picture.height as f32 * fit);
 				let (x, y) = slot.anchor.place(w, h, sw, sh);
+				let y = y + slide_offset(slot.look.slide, ease, h);
 				gl.bind_texture(glow::TEXTURE_2D, Some(picture.texture));
 				gl.uniform_1_i32(self.u_textured.as_ref(), 1);
-				gl.uniform_4_f32(self.u_color.as_ref(), 1.0, 1.0, 1.0, slot.alpha);
+				gl.uniform_4_f32(self.u_color.as_ref(), 1.0, 1.0, 1.0, if slot.look == Look::default() { slot.alpha } else { ease });
 				gl.uniform_4_f32(self.u_rect.as_ref(), x, y, w, h);
-				gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
-			}
-			if self.veil > 0.0 {
-				gl.uniform_1_i32(self.u_textured.as_ref(), 0);
-				gl.uniform_4_f32(self.u_color.as_ref(), 0.0, 0.0, 0.0, self.veil);
-				gl.uniform_4_f32(self.u_rect.as_ref(), 0.0, 0.0, sw, sh);
 				gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
 			}
 			saved.restore(gl);
 		}
+	}
+}
+
+/// Fades that start quickly and settle (for pictures that slide).
+fn ease_out(t: f32) -> f32 {
+	let u = 1.0 - t.clamp(0.0, 1.0);
+	1.0 - u * u * u
+}
+
+/// How far a sliding picture is from its place: `travel` pixels at the start of its fade, none at the end.
+fn slide_offset(slide: Slide, ease: f32, h: f32) -> f32 {
+	let travel = (h * 0.16).min(72.0) * (1.0 - ease);
+	match slide {
+		Slide::None => 0.0,
+		Slide::Up => travel,
+		Slide::Down => -travel,
 	}
 }
 
