@@ -349,6 +349,11 @@ the two files attached). Until its first release, boxes find nothing there and c
 (`0.<date and time>`, older than any release, so releases still apply). `--rollback` goes back.
 `device/install.sh --version V` and `build-image.sh --version V` name the version an image starts with.
 
+`sudo python3 device/system-update/check-startup.py START_UP_SYSTEM` (`--data` for a Pi's) runs the whole-system
+updater inside a card's real start-up system (`initramfs_2712`, `initramfs8` or `uInitrd` from its boot
+partition) under emulation, on stand-in partitions; every image build does this. Add `--script
+device/system-update/companion-system-update` to try a changed updater without building an image.
+
 ## Not done yet
 
 - **A real Pi**: the installer has run as a real process against a stand-in system (`test_updates.py`), not on a device.
