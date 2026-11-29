@@ -9,3 +9,7 @@
 # The USB connection to a computer: ncm (the usual; Windows 11, macOS and Linux have its driver built in),
 # ecm (macOS and Linux), rndis (older Windows), or off.
 #COMPANION_USB=ncm
+#
+# The touch edition (docs/39-touch-edition.md): controls on the screen and the character reacting to touch.
+# Touch images set it; a device without a touch screen leaves it out.
+#COMPANION_TOUCH=on

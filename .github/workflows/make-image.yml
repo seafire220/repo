@@ -5,6 +5,8 @@
 # Releases on the repository's front page): a draft only you can see until you publish it there (or
 # choose "publish" here). Write companion-<version>.img.xz to a microSD card with Raspberry Pi Imager ("Use
 # custom", and no customisation settings): docs/29-hardware-setup.md, "Units for sale: the ready-made image".
+# "touch" makes the touch edition instead (companion-<version>-touch.img.xz, docs/39-touch-edition.md); run it
+# again with "touch" for the other edition of the same version, which joins the same release.
 # With "none", the image is only on the run's page, under Artifacts, for 14 days.
 #
 # A second job then adds the source code of every operating-system package in the image to the same
@@ -25,6 +27,11 @@ on:
         type: string
       writable_system:
         description: "The earlier layout, without power-cut protection (leave off)"
+        required: false
+        default: false
+        type: boolean
+      touch:
+        description: "The touch edition: controls on the screen and the character reacting to touch (docs/39-touch-edition.md). Both editions of a version go on one release"
         required: false
         default: false
         type: boolean
@@ -49,15 +56,23 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write          # for the release; the token is given to that step only
+    outputs:
+      stem: ${{ steps.inputs.outputs.stem }}
     steps:
       - name: Check the version
+        id: inputs
         env:
           VERSION: ${{ inputs.version }}
+          TOUCH: ${{ inputs.touch }}
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,4}$'; then
             echo "::error::A version is numbers with dots, such as 2026.11.21"
             exit 1
           fi
+          # The image's name says which edition it is: companion-VERSION.img, or companion-VERSION-touch.img.
+          stem="companion-$VERSION"
+          if [ "$TOUCH" = true ]; then stem="$stem-touch"; fi
+          echo "stem=$stem" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -90,45 +105,51 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           WRITABLE: ${{ inputs.writable_system }}
+          TOUCH: ${{ inputs.touch }}
+          STEM: ${{ steps.inputs.outputs.stem }}
         run: |
-          extra=""
-          if [ "$WRITABLE" = true ]; then extra="--writable-system"; fi
-          sudo ./device/build-image.sh "$RUNNER_TEMP/raspios.img.xz" "$RUNNER_TEMP/companion-$VERSION.img" \
-              --version "$VERSION" --stage-binary stage/target/release/stage $extra
+          extra=()
+          if [ "$WRITABLE" = true ]; then extra+=(--writable-system); fi
+          if [ "$TOUCH" = true ]; then extra+=(--touch); fi
+          sudo ./device/build-image.sh "$RUNNER_TEMP/raspios.img.xz" "$RUNNER_TEMP/$STEM.img" \
+              --version "$VERSION" --stage-binary stage/target/release/stage "${extra[@]}"
           sudo rm -f "$RUNNER_TEMP/raspios.img.xz"
 
       - name: Check the image
         env:
-          VERSION: ${{ inputs.version }}
+          TOUCH: ${{ inputs.touch }}
+          STEM: ${{ steps.inputs.outputs.stem }}
         run: |
+          extra=()
+          if [ "$TOUCH" = true ]; then extra+=(--touch); fi
           # Also copies out its package list, for the source-code job.
-          sudo ./device/check-image.sh "$RUNNER_TEMP/companion-$VERSION.img" --packages "$RUNNER_TEMP/packages"
+          sudo ./device/check-image.sh "$RUNNER_TEMP/$STEM.img" --packages "$RUNNER_TEMP/packages" "${extra[@]}"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/packages"
 
       - name: Compress it
         env:
-          VERSION: ${{ inputs.version }}
+          STEM: ${{ steps.inputs.outputs.stem }}
         run: |
           cd "$RUNNER_TEMP"
           # The image was made by root: hand it (owner and group) to this user, or xz can't copy its group.
-          sudo chown "$(id -u):$(id -g)" "companion-$VERSION.img"
-          xz -T0 "companion-$VERSION.img"
-          sha256sum "companion-$VERSION.img.xz" > "companion-$VERSION.img.xz.sha256"
-          ls -l "companion-$VERSION.img.xz"
+          sudo chown "$(id -u):$(id -g)" "$STEM.img"
+          xz -T0 "$STEM.img"
+          sha256sum "$STEM.img.xz" > "$STEM.img.xz.sha256"
+          ls -l "$STEM.img.xz"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: companion-image-${{ inputs.version }}
+          name: ${{ steps.inputs.outputs.stem }}-image
           path: |
-            ${{ runner.temp }}/companion-${{ inputs.version }}.img.xz
-            ${{ runner.temp }}/companion-${{ inputs.version }}.img.xz.sha256
+            ${{ runner.temp }}/${{ steps.inputs.outputs.stem }}.img.xz
+            ${{ runner.temp }}/${{ steps.inputs.outputs.stem }}.img.xz.sha256
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: image-packages-${{ inputs.version }}
+          name: image-packages-${{ steps.inputs.outputs.stem }}
           path: ${{ runner.temp }}/packages
           retention-days: 30
           if-no-files-found: error
@@ -138,48 +159,57 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           MODE: ${{ inputs.release }}
+          STEM: ${{ steps.inputs.outputs.stem }}
           GH_TOKEN: ${{ github.token }}
         run: |
           command -v gh >/dev/null || sudo apt-get install -y -q gh
           cd "$RUNNER_TEMP"
-          if [ "$(stat -c %s "companion-$VERSION.img.xz")" -ge 2147483648 ]; then
+          if [ "$(stat -c %s "$STEM.img.xz")" -ge 2147483648 ]; then
             echo "::error::The image is 2 GB or more, which is more than a GitHub release file can be. It is under Artifacts."
             exit 1
           fi
           cat > notes.md <<EOF
-          Card image for the device, software version $VERSION.
+          Card images for the device, software version $VERSION: one for each edition (each is added by its own
+          build, so a release may hold one or both).
 
-          **companion-$VERSION.img.xz**: write it to a microSD card with Raspberry Pi Imager: *Choose OS → Use custom*,
-          pick this file, and say *No* to customisation (docs/29-hardware-setup.md, "Units for sale: the ready-made
-          image"). Its checksum is in companion-$VERSION.img.xz.sha256.
+          - **companion-$VERSION.img.xz**: the device without touch.
+          - **companion-$VERSION-touch.img.xz**: the touch edition, for a touch screen: controls on the screen and the
+            character reacting to touch (docs/39-touch-edition.md).
 
-          **companion-$VERSION-source.tar.part00, part01, ...** (added a little after the image): the source code of every
-          operating-system package in the image, which the GNU GPL and LGPL require to be offered with the device.
-          Join the parts, in order, into one file, then unpack it:
+          Write the one for the unit's screen to a microSD card with Raspberry Pi Imager: *Choose OS → Use custom*,
+          pick the file, and say *No* to customisation (docs/29-hardware-setup.md, "Units for sale: the ready-made
+          image"). Its checksum is in the .sha256 file beside it.
+
+          **companion-$VERSION-source.tar.part00, part01, ...** (added a little after the first image): the source code of
+          every operating-system package in the images (both editions have the same packages), which the GNU GPL and
+          LGPL require to be offered with the device. Join the parts, in order, into one file, then unpack it:
           - Linux or Mac: \`cat companion-$VERSION-source.tar.part* > companion-$VERSION-source.tar\`
           - Windows: \`copy /b companion-$VERSION-source.tar.part00 + companion-$VERSION-source.tar.part01 companion-$VERSION-source.tar\`
 
-          Devices with this image send their owners here for the source code (settings page → Licences and notices).
+          Devices with these images send their owners here for the source code (settings page → Licences and notices).
           Publish this release before selling them, and keep it for at least three years after the last one is sold.
           EOF
-          # A draft of this version from an earlier run is replaced; a published one is never overwritten.
-          old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"device-image-$VERSION\") | \"\\(.id) \\(.draft)\"" | head -n 1)"
-          if [ -n "$old" ]; then
-            if [ "${old#* }" = true ]; then
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/${old% *}"
-              echo "Replaced the earlier draft of device-image-$VERSION."
-            else
-              echo "::error::device-image-$VERSION is already published: give this build a new version."
-              exit 1
-            fi
+          tag="device-image-$VERSION"
+          old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | \"\\(.id) \\(.draft)\"" | head -n 1)"
+          if [ -n "$old" ] && [ "${old#* }" != true ]; then
+            echo "::error::$tag is already published: give this build a new version."
+            exit 1
           fi
-          flags="--draft"
-          if [ "$MODE" = publish ]; then flags=""; fi
-          # Not the repository's "latest" release: that stays Character Studio's, for its download links.
-          gh release create "device-image-$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Device image $VERSION" --notes-file notes.md --latest=false $flags \
-              "companion-$VERSION.img.xz" "companion-$VERSION.img.xz.sha256"
-          echo "### Device image $VERSION: release device-image-$VERSION ($MODE)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$old" ]; then
+            # The other edition's draft of this version (or this one's, from an earlier run): this image joins it,
+            # replacing a file of the same name.
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "$STEM.img.xz" "$STEM.img.xz.sha256"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            if [ "$MODE" = publish ]; then gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false; fi
+          else
+            flags="--draft"
+            if [ "$MODE" = publish ]; then flags=""; fi
+            # Not the repository's "latest" release: that stays Character Studio's, for its download links.
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --title "Device image $VERSION" --notes-file notes.md --latest=false $flags \
+                "$STEM.img.xz" "$STEM.img.xz.sha256"
+          fi
+          echo "### Device image $VERSION ($STEM.img.xz): release $tag ($MODE)" >> "$GITHUB_STEP_SUMMARY"
 
   sources:
     # The source code of the image's operating-system packages, on the image's release (docs/34-licences.md).
@@ -194,17 +224,32 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: See whether the release has the source code already (the other edition's build put it there)
+        id: have
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "device-image-$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+              | grep -qx "companion-$VERSION-source.sha256"; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "### The source code of device-image-$VERSION is there already" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Make room (the sources take a few GB, twice while they are packed)
+        if: steps.have.outputs.done != 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h "$RUNNER_TEMP"
 
       - uses: actions/download-artifact@v4
+        if: steps.have.outputs.done != 'true'
         with:
-          name: image-packages-${{ inputs.version }}
+          name: image-packages-${{ needs.image.outputs.stem }}
           path: ${{ runner.temp }}/packages
 
       - name: Download the source code of every package in the image
+        if: steps.have.outputs.done != 'true'
         run: |
           rc=0
           sudo python3 device/fetch-sources.py "$RUNNER_TEMP/packages" "$RUNNER_TEMP/source" || rc=$?
@@ -217,6 +262,7 @@ jobs:
           fi
 
       - name: Pack it in parts a release can hold, and add them to the image's release
+        if: steps.have.outputs.done != 'true'
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}

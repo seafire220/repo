@@ -104,6 +104,21 @@ USB button board (`tvbox/button-board/README.md`). Image: *Make a TV box image* 
 | T17 | Power at full volume | The two-port charger; volume at full; a long answer | No restart, no flicker, no `Undervoltage` or USB resets in `journalctl -k`; note the charger used |
 | T18 | Wi-Fi on the box | As T4, on each new batch of boxes | Note the Wi-Fi driver (support report) and whether setup works without a cable |
 
+### The touch edition (`39-touch-edition.md`)
+
+A touch edition image (*touch* ticked) on a Pi with the Touch Display 2, or a TV box with the Waveshare 7" (C).
+
+| # | Test | How | Pass |
+|---|---|---|---|
+| T19 | Touch reaches the character | Pat the head, stroke a cheek, poke the face and the body, tap twice, hold on the head | Each brings its reaction where the finger is (the head is patted where the head is drawn, on a 2D character and a 3D one); the eyes follow the finger; hearts and sparkles |
+| T20 | The controls | Tap the bar; drag volume and brightness; swipe up, down from the top and in from the left; a tap outside | Each opens and closes; the bars follow the finger without lag; note how long the keyboard takes to show a letter (expected under a quarter of a second on a Pi 5, a little more on a box) |
+| T21 | Wi-Fi from the screen | On a new device, *Set up Wi-Fi on screen*: pick the home network, type the password | It joins without a phone; the settings page's address shows under *More & care* |
+| T22 | The TV box's ports and power | The screen's touch lead in a USB port (the button board through a small hub, or left out); full volume, a long answer, touching all the while | Touch works; no restart, flicker or USB reset (`journalctl -k`); note the hub |
+| T23 | Night | The night hours set to now; wait; touch the dark screen | It lights at the touch (backlight too, where it can be set), the touch does nothing else, and it sleeps again after a while |
+| T24 | Turned screens | A desk-90 TV box image with the 7" on its side; the Touch Display 2 upright | Touches land where the finger is (if not, *Touch panel turned against the screen* in the settings page) |
+| T25 | Spoken reactions | Pat it several times, a minute apart | A few words now and then, never over a conversation, not more often than the setting |
+| T26 | A cheaper screen without touch | An ordinary image on a Pi with the Waveshare 4.3" DSI (its `config.txt` line from Waveshare's wiki) | The character fills the screen upright; nothing reacts to touch; no touch section on the settings page |
+
 ## Things to measure and feed back
 
 - The sound card's ALSA name, and whether the ReSpeaker Lite's echo

@@ -23,6 +23,8 @@
 #   --installer          an installer card: at its first start in a box it copies itself onto the box's own
 #                        memory, erasing Android, and switches the box off (bin/companion-tvbox-install), so
 #                        each unit needs no card of its own
+#   --touch              a touch edition, for a screen with a USB touch panel: controls on the screen and the
+#                        character reacting to touch (docs/39-touch-edition.md)
 #   --compress           also write OUT.img.xz and its SHA-256 sum
 #
 # The system stays writable: power-cut protection, as the Pi image has, is not done for TV boxes yet
@@ -39,6 +41,7 @@ BOARD=x96-max-plus
 SSH_KEY=""
 ROTATE=""
 INSTALLER=0
+TOUCH=0
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -49,12 +52,13 @@ while [ $# -gt 0 ]; do
         --ssh-key) SSH_KEY="$2"; shift 2 ;;
         --rotate) ROTATE="$2"; shift 2 ;;
         --installer) INSTALLER=1; shift ;;
+        --touch) TOUCH=1; shift ;;
         --compress) COMPRESS=1; shift ;;
-        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
         *) ARGS+=("$1"); shift ;;
     esac
 done
-[ ${#ARGS[@]} -eq 2 ] || { sed -n '2,32p' "$0"; exit 2; }
+[ ${#ARGS[@]} -eq 2 ] || { sed -n '2,34p' "$0"; exit 2; }
 SOURCE="${ARGS[0]}"
 OUT="${ARGS[1]}"
 
@@ -135,6 +139,7 @@ if [ -n "$SSH_KEY" ]; then
 fi
 [ -z "$ROTATE" ] || KEY_ARG+=(--rotate "$ROTATE")
 [ "$INSTALLER" = 0 ] || KEY_ARG+=(--installer "$MODEL_ID")
+[ "$TOUCH" = 0 ] || KEY_ARG+=(--touch)
 
 say "Installing inside the image (this takes a while)"
 chroot "$ROOT" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \

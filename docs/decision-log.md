@@ -1209,3 +1209,26 @@ rejected. Settled entries are not reopened without new evidence.
 - Rejected: one repository for both (devices read its latest release, which can describe only one update, so
   each kind's release would hide the other's); a second signing key (one more secret to keep, for no gain: the product
   in the signed manifest already keeps them apart).
+
+## D-079 — Touch as an edition: one software, a switch in the device's own settings
+
+- Date: 2026-11-29
+- Decision: the owner asked for touch screen features, kept separate and optional, so that a cheaper device can be
+  made without a touch screen, on the Pi and on a TV box. Every device runs the same software, touch included;
+  a **touch edition** is one with `COMPANION_TOUCH=on` in `/etc/default/companion`, which `--touch` on the image
+  builders and installers writes (and the workflows' *touch* box). Without it the core never sends the stage
+  `touch_config`, so the stage ignores every finger, no control is drawn and the settings page shows no touch
+  section. Updates stay one per kind of computer and keep the switch. The stage finds the head, face and body from
+  the character itself (a 2D character's face part, a Live2D-format model's hit areas, a 3D avatar's bones), not
+  from fixed parts of the screen. The core draws the controls as pictures over the character, in design pixels
+  scaled to the screen. Gemini's earlier touch work (the owner's fork) was the starting point, adapted and checked
+  on every kind of character (`39-touch-edition.md`), not merged.
+- Why: one software keeps updates, tests and images simple (four images, one update per computer), and an edition
+  decided at build time is what a maker sells; a switch the buyer could flip on a device without a touch screen
+  would only show controls nobody can press. Zones from the character itself are what make touch work on every
+  character: the first run on all of them showed fixed zones would miss heads drawn small, wide or high.
+- Rejected: separate branches or packages for touch (two of everything to keep in step); detecting a touch screen
+  at start (a Touch Display 2 is a touch screen even in a non-touch build, and USB touch panels come and go);
+  Gemini's fixed screen-fraction zones; its separate night mode (the device's own night screen is kept, with
+  pictures able to show over it); Bluetooth speakers (not a touch feature); typing AI keys on the device's screen
+  (keys stay on the settings page).

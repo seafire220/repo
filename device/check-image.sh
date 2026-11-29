@@ -1,7 +1,7 @@
 #!/bin/bash
 # Check that a device image is set up to work out of the box.
 #
-#   sudo ./device/check-image.sh companion.img [--packages DIR]
+#   sudo ./device/check-image.sh companion.img [--packages DIR] [--touch]
 #
 # Mounts the image read-only and checks: the software and speech model are
 # installed, the services are enabled, nothing asks for a login on the
@@ -10,14 +10,24 @@
 # power-cut protection (a read-only system and a data partition) is checked for
 # that too. Exit status 0 means every check passed.
 #
+# --touch checks a touch edition (docs/39-touch-edition.md); without it, the image must not be one.
+#
 # --packages DIR also copies out what fetch-sources.py needs to download the source code of the image's
 # operating-system packages: packages.tsv (each package, its version, its source package and version),
 # the image's package sources and its archive keys.
 set -uo pipefail
 
-IMG="${1:?usage: check-image.sh IMAGE [--packages DIR]}"
+IMG="${1:?usage: check-image.sh IMAGE [--packages DIR] [--touch]}"
+shift
 PACKAGES_OUT=""
-if [ "${2:-}" = "--packages" ]; then PACKAGES_OUT="${3:?--packages needs a folder}"; fi
+TOUCH=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --packages) PACKAGES_OUT="${2:?--packages needs a folder}"; shift 2 ;;
+        --touch) TOUCH=1; shift ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
 [ "$(id -u)" -eq 0 ] || { echo "run this with sudo" >&2; exit 1; }
 WORK="$(mktemp -d)"
 ROOT="$WORK/root"
@@ -125,6 +135,14 @@ check "no saved Wi-Fi networks inside" none_exist "$ROOT"/etc/NetworkManager/sys
 check "no build leftovers" sh -c "! test -e '$ROOT/tmp/companion-src' && ! test -e '$ROOT/usr/local/share/ca-certificates/build-extra-ca.crt'"
 check "buttons and display in the boot settings" sh -c "mtype -i '$IMG@@$BOOT_START' ::config.txt | grep -q 'gpio-key,gpio=17'"
 check "the USB-C port can be a USB device (dwc2)" sh -c "mtype -i '$IMG@@$BOOT_START' ::config.txt | grep -q '^dtoverlay=dwc2,dr_mode=peripheral'"
+# The touch edition (docs/39-touch-edition.md): the switch in the device's own settings, and the touch software
+# (in every image: the same software runs both editions).
+check "the touch software is installed (both editions carry it)" test -f "$ROOT/opt/companion/core/companion/touch/ui.py"
+if [ "$TOUCH" = 1 ]; then
+    check "a touch edition (COMPANION_TOUCH=on)" grep -qx "COMPANION_TOUCH=on" "$ROOT/etc/default/companion"
+else
+    check "not a touch edition (no COMPANION_TOUCH=on)" sh -c "! grep -q '^COMPANION_TOUCH=on' '$ROOT/etc/default/companion'"
+fi
 check "the USB connection starts at boot" enabled multi-user.target companion-usb.service
 check "a computer on USB gets an address" sh -c "ls '$ROOT'/etc/systemd/system/sys-subsystem-net-devices-usb0.device.wants/companion-usb-dhcp.service && test -x '$ROOT/usr/sbin/dnsmasq'"
 check "the device's end of the USB connection (readable by root only)" sh -c "[ \"\$(stat -c %a '$ROOT/usr/lib/NetworkManager/system-connections/companion-usb.nmconnection')\" = 600 ]"

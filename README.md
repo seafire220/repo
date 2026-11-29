@@ -128,6 +128,7 @@ software is used.
 36. [What else would make it complete: second review (with comparable products)](docs/36-polish-review.md)
 37. [Running on a cheap Android TV box: an assessment](docs/37-android-tv-box.md), and the variant built from it: [tvbox/README.md](tvbox/README.md)
 38. [The desk device on a TV box: the Pi build's parts around a cheaper computer](docs/38-tv-box-desk-device.md)
+39. [The touch edition: touch on the screen, on the Pi and on a TV box, kept separate and optional](docs/39-touch-edition.md)
 - [Decision log](docs/decision-log.md)
 
 ## Known gaps

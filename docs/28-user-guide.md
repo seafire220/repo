@@ -125,6 +125,21 @@ microphone stays off whatever else asks.
 - **Anything you would ask a friend who remembers you**: it keeps notes
   about you and can recall earlier conversations.
 
+## Touching it (the touch edition)
+
+A device with a touch screen (the *touch edition*, `39-touch-edition.md`) can be used with your fingers too:
+
+- **Pat its head, stroke its cheek, poke it**: it reacts, and its eyes follow your finger. Now and then it says
+  something about it (turn that off under **Device → Touch screen**). Two fingers apart bring it closer, together
+  further; two fingers sideways switch to the next character.
+- **Tap the small bar at the bottom** (or swipe up from the bottom edge) for the controls: talk, the microphone,
+  volume, brightness, characters, captions, sleep, timers and Wi-Fi. Swipe down from the top for timers and the
+  clock, and in from the left for things to say and a keyboard to type to it.
+- **While it listens or talks**, the bar says so: tap it to stop. **When an alarm rings**, tap the bar to answer.
+- **A dark or dim screen** lights up at a touch.
+
+Without a touch screen none of this shows, and the device works as described everywhere else in this guide.
+
 ## Characters
 
 Your characters are on the **Characters** tab. Choose one to put it on the

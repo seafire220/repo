@@ -24,6 +24,8 @@
 #                        updates (docs/32-updates.md)
 #   --writable-system    the earlier layout: one writable system partition, no
 #                        separate data partition (no power-cut protection)
+#   --touch              a touch edition: controls on the screen and the character
+#                        reacting to touch (docs/39-touch-edition.md)
 #
 # Power-cut protection (the default, docs/33-finishing.md): the system partition
 # is mounted read-only, so a power cut cannot damage it, and everything the
@@ -44,6 +46,7 @@ COMPRESS=0
 VERSION=""
 HTTPS_SOURCES=0
 READ_ONLY=1
+TOUCH=0
 DATA_SIZE=512M      # the data partition's first size; it grows to fill the card at the first start
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -55,11 +58,12 @@ while [ $# -gt 0 ]; do
         --version) VERSION="$2"; shift 2 ;;
         --https-sources) HTTPS_SOURCES=1; shift ;;
         --writable-system) READ_ONLY=0; shift ;;
-        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+        --touch) TOUCH=1; shift ;;
+        -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
         *) ARGS+=("$1"); shift ;;
     esac
 done
-[ ${#ARGS[@]} -eq 2 ] || { sed -n '2,36p' "$0"; exit 2; }
+[ ${#ARGS[@]} -eq 2 ] || { sed -n '2,38p' "$0"; exit 2; }
 SOURCE="${ARGS[0]}"
 OUT="${ARGS[1]}"
 
@@ -138,11 +142,14 @@ if [ "$HTTPS_SOURCES" = 1 ]; then
 fi
 
 say "Installing inside the image (under emulation; this takes a while)"
+EDITION=()
+[ "$TOUCH" = 0 ] || EDITION=(--touch)
 chroot "$ROOT" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
     http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" \
     HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
     PIP_CERT=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
-    /tmp/companion-src/device/install.sh --image --stage-binary /tmp/companion-src/stage-binary ${VERSION:+--version "$VERSION"}
+    /tmp/companion-src/device/install.sh --image --stage-binary /tmp/companion-src/stage-binary ${VERSION:+--version "$VERSION"} \
+    "${EDITION[@]}"
 
 say "Tidying up"
 rm -rf "$SRC"

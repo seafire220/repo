@@ -46,6 +46,11 @@ on:
         required: false
         default: false
         type: boolean
+      touch:
+        description: "The touch edition, for a screen with a USB touch panel: controls on the screen and the character reacting to touch (docs/39-touch-edition.md)"
+        required: false
+        default: false
+        type: boolean
       ssh_public_key:
         description: "For testing only: a public key (ssh-ed25519 AAAA...) that may log in as root over SSH. Leave empty for an image to sell"
         required: false
@@ -78,6 +83,7 @@ jobs:
           KEY: ${{ inputs.ssh_public_key }}
           SCREEN: ${{ inputs.screen }}
           INSTALLER: ${{ inputs.installer }}
+          TOUCH: ${{ inputs.touch }}
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,4}$'; then
             echo "::error::A version is numbers with dots, such as 2026.11.28"; exit 1
@@ -91,13 +97,14 @@ jobs:
           if [ -n "$KEY" ] && ! printf '%s' "$KEY" | grep -Eq '^(ssh-(ed25519|rsa)|ecdsa-sha2-[a-z0-9-]+) [A-Za-z0-9+/=]+( [^ ]*)?$'; then
             echo "::error::The SSH key must be one public key line, such as ssh-ed25519 AAAA... you@laptop"; exit 1
           fi
-          # The image's name says what it is: companion-tvbox-VERSION-BOARD[-desk-90][-installer].img
+          # The image's name says what it is: companion-tvbox-VERSION-BOARD[-desk-90][-touch][-installer].img
           stem="companion-tvbox-$VERSION-$BOARD"
           case "$SCREEN" in
             tv) ;;
             desk-90|desk-270) stem="$stem-$SCREEN" ;;
             *) echo "::error::The screen is tv, desk-90 or desk-270"; exit 1 ;;
           esac
+          if [ "$TOUCH" = true ]; then stem="$stem-touch"; fi
           if [ "$INSTALLER" = true ]; then stem="$stem-installer"; fi
           echo "stem=$stem" >> "$GITHUB_OUTPUT"
 
@@ -168,6 +175,7 @@ jobs:
           KEY: ${{ inputs.ssh_public_key }}
           SCREEN: ${{ inputs.screen }}
           INSTALLER: ${{ inputs.installer }}
+          TOUCH: ${{ inputs.touch }}
           STEM: ${{ steps.inputs.outputs.stem }}
         run: |
           extra=()
@@ -177,6 +185,7 @@ jobs:
           fi
           case "$SCREEN" in desk-*) extra+=(--rotate "${SCREEN#desk-}") ;; esac
           if [ "$INSTALLER" = true ]; then extra+=(--installer); fi
+          if [ "$TOUCH" = true ]; then extra+=(--touch); fi
           sudo ./tvbox/build-image.sh "$RUNNER_TEMP/$NAME" "$RUNNER_TEMP/$STEM.img" \
               --version "$VERSION" --board "$BOARD" --stage-binary stage/target/release/stage "${extra[@]}"
           sudo rm -f "$RUNNER_TEMP/$NAME"
@@ -187,12 +196,14 @@ jobs:
           KEY: ${{ inputs.ssh_public_key }}
           SCREEN: ${{ inputs.screen }}
           INSTALLER: ${{ inputs.installer }}
+          TOUCH: ${{ inputs.touch }}
           STEM: ${{ steps.inputs.outputs.stem }}
         run: |
           extra=()
           if [ -n "$KEY" ]; then extra=(--with-ssh-key); fi
           case "$SCREEN" in desk-*) extra+=(--rotate "${SCREEN#desk-}") ;; esac
           if [ "$INSTALLER" = true ]; then extra+=(--installer); fi
+          if [ "$TOUCH" = true ]; then extra+=(--touch); fi
           sudo ./tvbox/check-image.sh "$RUNNER_TEMP/$STEM.img" --board "$BOARD" "${extra[@]}"
 
       - name: Compress it
@@ -227,6 +238,7 @@ jobs:
           KEY: ${{ inputs.ssh_public_key }}
           SCREEN: ${{ inputs.screen }}
           INSTALLER: ${{ inputs.installer }}
+          TOUCH: ${{ inputs.touch }}
           STEM: ${{ steps.inputs.outputs.stem }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -240,6 +252,9 @@ jobs:
           if [ -n "$KEY" ]; then access="**A test image**: the SSH key given when it was built may log in as root (and only that key)."; fi
           kind="For a TV or monitor as it stands."
           case "$SCREEN" in desk-*) kind="For the desk device: the picture turned ${SCREEN#desk-} degrees for its screen standing on its side (docs/38-tv-box-desk-device.md)." ;; esac
+          if [ "$TOUCH" = true ]; then
+            kind="$kind **The touch edition**: for a screen with a USB touch panel; controls on the screen and the character reacting to touch (docs/39-touch-edition.md)."
+          fi
           if [ "$INSTALLER" = true ]; then
             kind="$kind **An installer card**: start each box from it once (with the toothpick); it copies itself onto the box's own memory, erasing Android, and switches the box off. Take the card out and the unit starts from its own memory (tvbox/README.md, \"Making many\")."
           fi

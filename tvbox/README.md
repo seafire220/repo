@@ -123,6 +123,11 @@ there, or `mode=1280x720` in `/etc/companion/weston.ini`.
 At night the character sleeps behind a black veil, but an HDMI screen's backlight stays on (Linux can set the
 Pi's own screen's backlight, not an HDMI screen's): `docs/38-tv-box-desk-device.md`, "The screen".
 
+**A touch screen** (the touch edition, `docs/39-touch-edition.md`): an image built with `--touch` (*touch* ticked)
+takes touches from a screen with a USB touch panel, such as the Waveshare 7" (C): its touch lead goes in a USB
+port, and the button board then goes through a small hub, or stays out (the screen's own controls have Talk and
+Mute). Without `--touch` a box never reacts to touch.
+
 ## Sound
 
 A USB speaker with a microphone (the ReSpeaker Lite) is found by itself, as on the Pi. Without one, the device

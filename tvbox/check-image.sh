@@ -2,6 +2,7 @@
 # Check that a TV box image (tvbox/build-image.sh) is set up to work out of the box.
 #
 #   sudo ./tvbox/check-image.sh companion-tvbox.img [--board KEY] [--with-ssh-key] [--rotate DEGREES] [--installer]
+#                                                   [--touch]
 #
 # Mounts the image read-only and checks: the software and models are installed, the services are enabled,
 # the screen runs under Weston's kiosk shell at the screen's own size (at most 1920x1080, turned with
@@ -11,18 +12,20 @@
 # check passed.
 set -uo pipefail
 
-IMG="${1:?usage: check-image.sh IMAGE [--board KEY] [--with-ssh-key] [--rotate DEGREES] [--installer]}"
+IMG="${1:?usage: check-image.sh IMAGE [--board KEY] [--with-ssh-key] [--rotate DEGREES] [--installer] [--touch]}"
 shift
 BOARD=x96-max-plus
 WITH_KEY=0
 ROTATE=""
 INSTALLER=0
+TOUCH=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --board) BOARD="$2"; shift 2 ;;
         --with-ssh-key) WITH_KEY=1; shift ;;
         --rotate) ROTATE="$2"; shift 2 ;;
         --installer) INSTALLER=1; shift ;;
+        --touch) TOUCH=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -106,6 +109,14 @@ else
     check "not an installer card" sh -c "! test -e '$ROOT/etc/companion/installer'"
 fi
 check "no USB connection to a computer (the ports are for the microphone and button)" sh -c "grep -q '^COMPANION_USB=off' '$ROOT/etc/default/companion' && ! test -L '$ROOT/etc/systemd/system/multi-user.target.wants/companion-usb.service'"
+# The touch edition (docs/39-touch-edition.md): the switch in the device's own settings, and the touch software
+# (in every image: the same software runs both editions).
+check "the touch software is installed (both editions carry it)" test -f "$ROOT/opt/companion/core/companion/touch/ui.py"
+if [ "$TOUCH" = 1 ]; then
+    check "a touch edition (COMPANION_TOUCH=on)" grep -qx "COMPANION_TOUCH=on" "$ROOT/etc/default/companion"
+else
+    check "not a touch edition (no COMPANION_TOUCH=on)" sh -c "! grep -q '^COMPANION_TOUCH=on' '$ROOT/etc/default/companion'"
+fi
 check "root's password is locked (Armbian's images come with 1234)" sh -c "grep '^root:' '$ROOT/etc/shadow' | cut -d: -f2 | grep -q '^[!*]'"
 check "no first-login questions" sh -c "! test -e '$ROOT/root/.not_logged_in_yet'"
 if [ "$WITH_KEY" = 1 ]; then

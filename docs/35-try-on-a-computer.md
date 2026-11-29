@@ -87,6 +87,12 @@ Then tests 34 to 36:
 | The build failed | `~/.companion-try/build.log` |
 | Start again from nothing | Delete `~/.companion-try` |
 
+## The touch edition
+
+Start it with `COMPANION_TOUCH=on ./device/try-on-a-computer.sh` to try the touch edition (`39-touch-edition.md`):
+the controls appear at the bottom of the character's window, and the mouse is a finger while its left button is
+down (stroke the character's head by dragging across it). Two-finger gestures need a touch screen.
+
 ## A Linux PC
 
 The same script, in a desktop session (the character needs a window), with Python 3.9 or newer

@@ -1,12 +1,15 @@
 #!/bin/bash
 # Turn a fresh Raspberry Pi OS Lite (64-bit) into the character device.
 #
-#   sudo ./device/install.sh [--stage-binary PATH] [--no-model] [--image] [--version V]
+#   sudo ./device/install.sh [--stage-binary PATH] [--no-model] [--image] [--version V] [--touch]
 #
 # --image prepares a ready-made device image (device/build-image.sh uses it):
 # no login prompt, no cloud-init, hostname "companion". --version names the
 # software's version (default: core/companion/VERSION); sold devices compare it
-# with updates (docs/32-updates.md).
+# with updates (docs/32-updates.md). --touch makes a touch edition: controls on
+# the screen and the character reacting to touch (COMPANION_TOUCH=on in
+# /etc/default/companion; docs/39-touch-edition.md). Without it nothing about
+# touch changes (running it again on a touch edition leaves it one).
 #
 # Run it from a copy of this repository on the Pi. It installs the packages
 # the device needs, the core service, the stage program and the system
@@ -26,6 +29,7 @@ STAGE_BINARY="$REPO/stage/target/aarch64-unknown-linux-gnu/release/stage"
 GET_MODEL=1
 IMAGE=0
 VERSION=""
+TOUCH=0
 # On-device speech recognition model: Moonshine tiny, English, 8-bit (MIT
 # licence, Useful Sensors), packaged for sherpa-onnx. About 120 MB.
 MODEL_URL="https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-tiny-en-int8/resolve/main"
@@ -54,7 +58,8 @@ while [ $# -gt 0 ]; do
         --no-model) GET_MODEL=0; shift ;;
         --image) IMAGE=1; shift ;;
         --version) VERSION="$2"; shift 2 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        --touch) TOUCH=1; shift ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -291,6 +296,12 @@ install -m 0644 "$REPO/device/config/polkit-companion.rules" /etc/polkit-1/rules
 install -m 0644 "$REPO/device/config/journald.conf" /etc/systemd/journald.conf.d/companion.conf
 install -m 0644 "$REPO/device/config/system.conf" /etc/systemd/system.conf.d/companion.conf
 [ -f /etc/default/companion ] || install -m 0644 "$REPO/device/config/default-companion" /etc/default/companion
+if [ "$TOUCH" = 1 ]; then
+    # The touch edition (docs/39-touch-edition.md): the core draws controls on the screen and the character
+    # reacts to touch. Kept by updates: this file is the device's, not the software's.
+    sed -i '/^#\{0,1\}COMPANION_TOUCH=/d' /etc/default/companion
+    printf 'COMPANION_TOUCH=on\n' >> /etc/default/companion
+fi
 
 BOOT=/boot/firmware
 [ -d "$BOOT" ] || BOOT=/boot

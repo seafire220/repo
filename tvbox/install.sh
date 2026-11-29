@@ -3,7 +3,7 @@
 # device: the same software as the Raspberry Pi device, set up for a TV box (tvbox/README.md).
 #
 #   sudo ./tvbox/install.sh [--stage-binary PATH] [--no-model] [--image] [--version V] [--ssh-key FILE]
-#                           [--rotate DEGREES] [--installer MODEL_ID]
+#                           [--rotate DEGREES] [--installer MODEL_ID] [--touch]
 #
 # device/install.sh does everything the two have in common, unchanged. Then, for a TV box:
 #   - the screen: Weston's kiosk shell instead of cage, so the picture is the screen's own size but never more
@@ -22,7 +22,8 @@
 #     questions are skipped;
 #   - with --installer MODEL_ID: an installer card, which copies itself onto each box's own memory and switches
 #     it off (bin/companion-tvbox-install; MODEL_ID is the box's number in the community installer's list,
-#     boards.tsv).
+#     boards.tsv);
+#   - with --touch: a touch edition, for a screen with a USB touch panel (docs/39-touch-edition.md).
 #
 # Running it again updates the software and leaves characters, memories, keys and settings alone.
 set -euo pipefail
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
         --installer) INSTALLER="$2"; shift 2 ;;
         --image) IMAGE=1; ARGS+=("$1"); shift ;;
         --stage-binary|--version) ARGS+=("$1" "$2"); shift 2 ;;
-        --no-model) ARGS+=("$1"); shift ;;
+        --no-model|--touch) ARGS+=("$1"); shift ;;
         -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
