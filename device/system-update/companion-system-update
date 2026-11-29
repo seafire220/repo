@@ -278,9 +278,13 @@ extract() {
 }
 
 return_data() {
-    # The device's data back where it belongs, whatever else happened (so it is never left set aside).
-    if [ -e "$R/.companion-keep/var-lib-companion" ] && [ ! -e "$R/var/lib/companion" ]; then
-        mkdir -p "$R/var/lib" && mv "$R/.companion-keep/var-lib-companion" "$R/var/lib/companion"
+    # The device's data back where it belongs, whatever else happened (so it is never left set aside). A system
+    # half unpacked may have made the folder empty: that one goes.
+    if [ -e "$R/.companion-keep/var-lib-companion" ]; then
+        rmdir "$R/var/lib/companion" 2>/dev/null
+        if [ ! -e "$R/var/lib/companion" ] && [ ! -L "$R/var/lib/companion" ]; then
+            mkdir -p "$R/var/lib" && mv "$R/.companion-keep/var-lib-companion" "$R/var/lib/companion"
+        fi
     fi
     rmdir "$R/.companion-keep" 2>/dev/null
     return 0

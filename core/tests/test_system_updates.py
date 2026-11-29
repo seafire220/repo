@@ -208,6 +208,27 @@ class StartUpScriptTest(unittest.TestCase):
         self.su.start()
         self.assertEqual(self.su.state()["STATE"], "restored", "finished: later starts leave it alone")
 
+    def test_an_old_system_that_cannot_go_back_still_leaves_the_data_in_its_place(self):
+        self.stage()
+        self.su.start()
+        # The copy of the old system damaged: its end cut off, so xz fails after tar has unpacked everything
+        # (with the data folder, empty, as the copy has it).
+        copy = os.path.join(self.su.store, "previous.tar.xz")
+        with open(copy, "rb") as f:
+            whole = f.read()
+        with open(copy, "wb") as f:
+            f.write(whole[:-12])
+        for _ in range(3):
+            self.su.start()
+        state = self.su.state()
+        self.assertEqual((state["STATE"], state["RESTORES"]), ("failed", "3"), self.su.said)
+        log = read(os.path.join(self.su.store, "log"))
+        self.assertIn("unpacking the old system failed (read: ok, xz: failed, tar: ok)", log)
+        self.assertIn("could not be put back", log)
+        self.assertEqual(read(self.here("var", "lib", "companion", "memory.db")), "the character's memories",
+                         "the data back in its place, not left set aside")
+        self.assertFalse(os.path.exists(self.here(".companion-keep")))
+
     def test_a_damaged_update_changes_nothing(self):
         self.su.set_state(STATE="staged", VERSION="2026.12.5", BUNDLE="system-2026.12.5.update", SHA256="0" * 64)
         self.su.start()

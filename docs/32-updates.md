@@ -326,10 +326,10 @@ Raspberry Pi device's:
   version number for both means the same software: give a TV box update the version of the Pi update
   made from the same code.
 
-**Releasing one:** as above, with **Make a TV box update** in step 1 (its artifact is
-`companion-tvbox-<version>-unsigned`), and in step 5 a release of
-[seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) (tag `v<version>`, the two files
-attached). Until its first release, boxes find nothing there and count themselves up to date.
+**Releasing one:** as above, with **Make a TV box update** in step 2 (its artifact is
+`companion-tvbox-<version>-unsigned`). `publish` then makes the release in
+[seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) by itself (by hand: tag `v<version>`,
+the two files attached). Until its first release, boxes find nothing there and count themselves up to date.
 
 ## Safety
 
