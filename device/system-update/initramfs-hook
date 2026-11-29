@@ -26,7 +26,7 @@ if [ ! -f "$SCRIPT" ]; then
 fi
 mkdir -p "$DESTDIR/companion/bin"
 copy_file script "$SCRIPT" /companion/system-update
-for tool in tar xz sha256sum find rm mv mkdir rmdir cat touch stat date sync chown chgrp sleep uname ln readlink; do
+for tool in tar xz sha256sum find rm mv mkdir rmdir cat touch stat date sync chown chgrp sleep uname ln readlink tail; do
     path="$(command -v "$tool" 2>/dev/null)" || true
     for candidate in "$path" "/usr/bin/$tool" "/bin/$tool"; do
         if [ -n "$candidate" ] && [ -x "$candidate" ]; then

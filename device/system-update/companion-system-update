@@ -250,24 +250,40 @@ clear_system() {
 
 extract() {
     # $1: "new" (the update) or "old" (the copy of the system as it was). Each part of the pipe leaves a mark
-    # when it succeeds, since a shell pipe tells only how its last part ended.
-    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar"
+    # when it succeeds, since a shell pipe tells only how its last part ended; what tar and xz say goes in the
+    # log when it fails.
+    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar" "$STORE/.errors"
     if [ "$1" = new ]; then
-        { tar -xOf "$STORE/$BUNDLE" system.tar.xz && : > "$STORE/.ok-read"; } |
-            { xz -dc -T0 && : > "$STORE/.ok-xz"; } |
-            { star -C "$R" -xf - && : > "$STORE/.ok-tar"; }
+        { tar -xOf "$STORE/$BUNDLE" system.tar.xz 2>>"$STORE/.errors" && : > "$STORE/.ok-read"; } |
+            { xz -dc -T0 2>>"$STORE/.errors" && : > "$STORE/.ok-xz"; } |
+            { star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
     else
-        { cat "$STORE/previous.tar.xz" && : > "$STORE/.ok-read"; } |
-            { xz -dc -T0 && : > "$STORE/.ok-xz"; } |
-            { star -C "$R" -xf - && : > "$STORE/.ok-tar"; }
+        { cat "$STORE/previous.tar.xz" 2>>"$STORE/.errors" && : > "$STORE/.ok-read"; } |
+            { xz -dc -T0 2>>"$STORE/.errors" && : > "$STORE/.ok-xz"; } |
+            { star -C "$R" -xf - 2>>"$STORE/.errors" && : > "$STORE/.ok-tar"; }
     fi
     ok=1
     if [ -f "$STORE/.ok-read" ] && [ -f "$STORE/.ok-xz" ] && [ -f "$STORE/.ok-tar" ]; then
         ok=0
+    else
+        say "unpacking the $1 system failed (read: $([ -f "$STORE/.ok-read" ] && echo ok || echo failed), xz:" \
+            "$([ -f "$STORE/.ok-xz" ] && echo ok || echo failed), tar: $([ -f "$STORE/.ok-tar" ] && echo ok || echo failed))"
+        if [ -s "$STORE/.errors" ]; then
+            tail -n 20 "$STORE/.errors" >> "$STORE/log"
+        fi
     fi
-    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar"
+    rm -f "$STORE/.ok-read" "$STORE/.ok-xz" "$STORE/.ok-tar" "$STORE/.errors"
     sync
     return "$ok"
+}
+
+return_data() {
+    # The device's data back where it belongs, whatever else happened (so it is never left set aside).
+    if [ -e "$R/.companion-keep/var-lib-companion" ] && [ ! -e "$R/var/lib/companion" ]; then
+        mkdir -p "$R/var/lib" && mv "$R/.companion-keep/var-lib-companion" "$R/var/lib/companion"
+    fi
+    rmdir "$R/.companion-keep" 2>/dev/null
+    return 0
 }
 
 remap_owner() {
@@ -363,6 +379,7 @@ restore_old() {
         fi
         say "the old system could not be put back (try $RESTORES of $RESTORE_TRIES)"
     done
+    return_data
     fail "the old system could not be put back: the card needs to be written again (docs/32-updates.md)"
 }
 
@@ -468,6 +485,15 @@ main() {
         esac
         if [ "$STATE" = trial ]; then
             arm_guard
+        fi
+        if [ "$STATE" = failed ] && [ "$TEST" != 1 ] && [ ! -e "$R/sbin/init" ] && [ ! -L "$R/sbin/init" ]; then
+            # Nothing left that could start: say so, and stay on this screen rather than fail over and over.
+            unmount_all
+            while :; do
+                say "the system on this card could not be put back. Write the card again with the latest image" \
+                    "(the device's guide, \"If updating over the internet doesn't work\")"
+                sleep 600
+            done
         fi
     fi
     unmount_all
