@@ -21,9 +21,6 @@ import logging
 import os
 import time
 
-from . import sounds
-from .ui import TouchUI
-
 log = logging.getLogger("companion.touch")
 
 # What the character is told when touched, to answer in a sentence (kept in its memory as a turn where only
@@ -75,6 +72,9 @@ class Touch:
     """The touch edition's part of the device: given the device (device.py), which calls in here."""
 
     def __init__(self, device):
+        # The controls and the sounds are loaded here, so a device without a touch screen (which never makes a
+        # Touch) never loads them.
+        from .ui import TouchUI
         self.device = device
         self.ready = False                # the stage said touch is on
         self.last_speech = 0.0            # when the character last answered a touch aloud
@@ -393,6 +393,7 @@ class Touch:
                 return False
             if d.state in ("speaking", "listening") or d.recording is not None or d.listening:
                 return False
+        from . import sounds
         self.sounds_played = (self.sounds_played + [name])[-20:]
         self._spawn(sounds.play_cue(d.speaker, name))
         return True
