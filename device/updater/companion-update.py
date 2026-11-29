@@ -783,7 +783,7 @@ def edit_command_line(text, add=None, drop_panic=False, uenv=False):
         if added_panic:
             words.append("panic=10")
         new = " ".join(words) + "\n"
-    if not any(w.startswith("root=") for w in new.split()):
+    if not any(w.startswith("root=") for w in words):
         raise ValueError("the boot settings do not name the system partition; they were left alone")
     return new, added_panic
 
@@ -882,10 +882,13 @@ def check_room(store, new_system=0):
     system, keep = os.statvfs(ETC), os.statvfs(store)
     used = (system.f_blocks - system.f_bfree) * system.f_frsize
     same = os.stat(store).st_dev == os.stat(ETC).st_dev
-    staying = (_tree_size(DATA) if os.stat(DATA).st_dev == os.stat(ETC).st_dev else 0) if os.path.isdir(DATA) else 0
-    if same:
-        staying += _tree_size(store)
-    old_system = max(0, used - staying)
+    if os.environ.get("COMPANION_SYSTEM_SIZE"):            # tests: their folders share a disk with much else
+        old_system = int(os.environ["COMPANION_SYSTEM_SIZE"])
+    else:
+        staying = (_tree_size(DATA) if os.stat(DATA).st_dev == os.stat(ETC).st_dev else 0) if os.path.isdir(DATA) else 0
+        if same:
+            staying += _tree_size(store)
+        old_system = max(0, used - staying)
     copy = old_system // 2                      # xz's quick setting makes a system about a third of its size
     free = keep.f_bfree * keep.f_frsize
     short = copy + ROOM_MARGIN - free
@@ -991,6 +994,7 @@ def system_chroot(root):
     fresh /run and /tmp, the boot partition, and no services started from inside."""
     mounts = []
     policy = os.path.join(root, "usr", "sbin", "policy-rc.d")
+    modules = os.path.join(root, "etc", "initramfs-tools", "conf.d", "zz-companion-update.conf")
     made_policy = False
     try:
         for kind, source, point in (("proc", "proc", "proc"), ("sysfs", "sysfs", "sys"), ("bind", "/dev", "dev"),
@@ -1006,8 +1010,15 @@ def system_chroot(root):
                 f.write("#!/bin/sh\n# Character device: no services started while an update installs packages.\nexit 101\n")
             os.chmod(policy, 0o755)
             made_policy = True
+        # A kernel among the packages makes its start-up system here, where working out which drivers a start
+        # needs (MODULES=dep) is not to be trusted: it carries most drivers instead, as the image's own does.
+        os.makedirs(os.path.dirname(modules), exist_ok=True)
+        with open(modules, "w", encoding="utf-8") as f:
+            f.write("# Character device: while an update installs packages (device/updater/companion-update.py)\n"
+                    "MODULES=most\n")
         yield root
     finally:
+        _remove(modules)
         if made_policy:
             _remove(policy)
         for target in reversed(mounts):
@@ -1048,7 +1059,11 @@ def install_os_packages(release):
         auto = set(inside("apt-mark", "showauto").stdout.split())
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive",
                "APT_LISTCHANGES_FRONTEND": "none"}
-        done = inside("apt-get", "install", "-y", "--no-download", "-o", "APT::Sandbox::User=root",
+        # No package sources at all: apt works only with what is installed and what the update carries, and
+        # reaches nothing on the internet.
+        os.makedirs(os.path.join(root, "run", "companion-no-sources"), exist_ok=True)
+        done = inside("apt-get", "install", "-y", "-o", "Dir::Etc::SourceList=/dev/null",
+                      "-o", "Dir::Etc::SourceParts=/run/companion-no-sources", "-o", "APT::Sandbox::User=root",
                       "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", *wanted,
                       env=env, timeout=3600)
         if done.returncode != 0:
@@ -1150,6 +1165,8 @@ def install_changing_system(bundle, copy, manifest, steps):
                 raise ValueError("the start-up system could not be given the part that puts the system back")
         set_status("installing", kind="packages", version=version, previous=before,
                    message="Keeping a copy of the system first (a few minutes).")
+        ensure_layout()
+        old = release_of("current")
         check_room(store)
         safety_copy(store)
     except Exception as error:
@@ -1159,7 +1176,7 @@ def install_changing_system(bundle, copy, manifest, steps):
         return 1
     # From here a power cut, or a failure, means the copy goes back at the next start.
     write_info(store, kind="packages", version=version, previous=before, notes=str(manifest.get("notes", ""))[:500],
-               previous_release=release_of("current") or "")
+               previous_release=old or "")
     try:
         set_trigger(store, store_where())
     except Exception as error:
@@ -1171,8 +1188,6 @@ def install_changing_system(bundle, copy, manifest, steps):
     set_status("installing", kind="packages", version=version, previous=before,
                message="Installing the new software and the operating system's packages.")
     try:
-        ensure_layout()
-        old = release_of("current")
         for path in (staging, release):
             if os.path.isdir(path) and os.path.realpath(path) != old:
                 shutil.rmtree(path)
@@ -1207,10 +1222,15 @@ def install_system(bundle, copy):
     before = installed_version()
     store = system_store()
     try:
-        if not initramfs_ready():
-            raise ValueError("this device's start-up system cannot put in a whole system yet: install the latest "
-                             "ordinary update first")
         manifest = verify_system(copy)
+        if not initramfs_ready():
+            # A device whose last update came through an installer from before whole-system updates: its
+            # software carries the start-up part, which the start-up system gets now (as a kernel update would).
+            current = release_of("current") or os.path.join(APP, "current")
+            install_startup_files(os.path.join(current, "system"))
+            if not initramfs_ready():
+                raise ValueError("this device's start-up system cannot put in a whole system yet: install the latest "
+                                 "ordinary update first")
         check_room(store, int(manifest.get("system_unpacked") or 0))
     except Exception as error:
         _remove(copy)

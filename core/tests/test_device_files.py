@@ -115,7 +115,9 @@ class SystemFilesTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("updater_check", os.path.join(REPO, "device", "updater", "companion-update.py"))
         updater = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(updater)
-        self.assertEqual(set(release.SYSTEM_FILES) - {"companion-update.py"}, set(updater.SYSTEM_FILES))
+        # The updater and its start-up part (whole-system updates) have places of their own.
+        self.assertEqual(set(release.SYSTEM_FILES) - {"companion-update.py", "companion-system-update"},
+                         set(updater.SYSTEM_FILES) | set(updater.STARTUP_FILES))
         for source in release.SYSTEM_FILES.values():
             self.assertTrue(os.path.isfile(os.path.join(REPO, source)), source)
 

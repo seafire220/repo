@@ -150,6 +150,17 @@ chroot "$ROOT" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8
     ${VERSION:+--version "$VERSION"} "${KEY_ARG[@]}"
 printf 'board=%s\ndtb=%s\nmodel_id=%s\n' "$BOARD" "$DTB" "$MODEL_ID" > "$ROOT/etc/companion-tvbox"
 
+say "The start-up system, made again with its part of whole-system updates"
+# install.sh made it inside the image, where BOOT is not mounted: it is in the system's /boot folder (the
+# kernel's own and Armbian's u-boot form of it, uInitrd), and goes onto BOOT below (mtools).
+mkdir -p "$WORK/boot-files"
+for f in "$ROOT"/boot/initrd.img-* "$ROOT"/boot/uInitrd-*; do
+    [ -f "$f" ] && mv "$f" "$WORK/boot-files/"
+done
+rm -f "$ROOT/boot/uInitrd"
+KERNEL="$(ls "$ROOT/usr/lib/modules" | head -n 1)"
+[ -f "$WORK/boot-files/uInitrd-$KERNEL" ] || { echo "the start-up system was not made for $KERNEL" >&2; exit 1; }
+
 say "Tidying up"
 rm -rf "$SRC"
 rm -f "$ROOT/etc/resolv.conf"
@@ -168,6 +179,11 @@ if ! grep -q 'logo.nologo' "$WORK/uEnv.txt"; then
 fi
 tr -d '\r' < "$WORK/uEnv.txt" > "$WORK/uEnv.txt.new"
 mcopy -o -i "$BOOT" "$WORK/uEnv.txt.new" ::uEnv.txt
+for f in "$WORK"/boot-files/*; do
+    mcopy -o -i "$BOOT" "$f" "::$(basename "$f")"
+done
+# u-boot reads uInitrd (uEnv.txt's INITRD); BOOT is FAT, so it is a copy rather than Armbian's usual link.
+mcopy -o -i "$BOOT" "$WORK/boot-files/uInitrd-$KERNEL" ::uInitrd
 
 if [ "$COMPRESS" = 1 ]; then
     say "Compressing"

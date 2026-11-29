@@ -800,9 +800,12 @@ class Device:
                     raise updates_module.UpdateError("there is no newer version")
                 self.emit("update", {"did": "downloading", "version": found["version"]})
                 await self.updates.download(found)
+            whole = (self.updates.status().get("ready") or {}).get("kind") == "system"
             version = self.updates.request_install()
-            self.emit("update", {"did": "installing", "version": version})
-            self.show_card(screen.message_card("Updating", "Installing version %s…" % version))
+            self.emit("update", {"did": "installing", "version": version, "kind": "system" if whole else "software"})
+            self.show_card(screen.message_card("Updating", "Putting in the new system (version %s). It restarts a few "
+                                                           "times; leave it plugged in…" % version if whole else
+                                               "Installing version %s…" % version))
             return version
         except updates_module.UpdateError as error:
             self.emit("error", {"message": "update: %s" % error})

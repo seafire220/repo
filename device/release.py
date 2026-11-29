@@ -243,8 +243,9 @@ def _commit():
         return ""
 
 
-def steps(folder=STEPS):
+def steps(folder=None):
     """The one-off steps every update carries (device/steps/*.sh), by name."""
+    folder = folder or STEPS
     if not os.path.isdir(folder):
         return []
     found = sorted(name for name in os.listdir(folder) if name.endswith(".sh"))
@@ -637,10 +638,11 @@ def _carried_by_system(handle):
     return key, json.loads(where) if where else None, files, sorted(kernels), problems
 
 
-def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
+def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=None):
     """Sign an update built without a key, ordinary or whole-system. Checks it first: its contents match its
     description, and it carries your public key and an update address (or devices would be locked out after
-    installing it). Large updates are read as they stream, never all at once. Returns the signed update's path."""
+    installing it). Large updates are read as they stream, never all at once. `notes` (what buyers see on the
+    settings page) replaces the ones it was built with. Returns the signed update's path."""
     seed = read_key(key)
     public = ed25519.public_key(seed)
     try:
@@ -663,6 +665,9 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
             raise ReleaseError("this is not an update for the character device")
         if (manifest.get("kind") == "system") != system:
             raise ReleaseError("the update is not laid out as its description says")
+        if notes is not None:
+            manifest["notes"] = notes
+            manifest_bytes = json.dumps(manifest, indent=1).encode()
         kind = KINDS[PRODUCT_KIND[manifest["product"]]]
         digest = hashlib.sha256()
         handle = archive.extractfile(names[member])
@@ -707,8 +712,8 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY):
         print("For:      %s%s" % (kind["label"], " (a whole-system update)" if system else ""))
         print("Version:  %s" % version)
         print("Notes:    %s" % (manifest.get("notes") or "(none)"))
-        print("Built:    %s%s" % (manifest.get("created", "?"),
-                                   (" from commit " + manifest["commit"][:12]) if manifest.get("commit") else ""))
+        built = (" from commit " + manifest["commit"][:12]) if manifest.get("commit") else ""
+        print("Built:    %s%s" % (manifest.get("created", "?"), built))
         print("Contents: %d files, %.1f MB" % (files, size / 1e6))
         if system:
             print("Kernels:  %s (a device keeps the kernel it starts with)" % (", ".join(kernels) or "none"))
@@ -747,6 +752,7 @@ def main(argv=None):
     s.add_argument("unsigned")
     s.add_argument("--key", default=DEFAULT_KEY)
     s.add_argument("--out")
+    s.add_argument("--notes", help="what changed, as buyers see it (replaces the notes it was built with)")
     b = sub.add_parser("build", help="make an update from this copy of the project")
     b.add_argument("--version", required=True)
     b.add_argument("--stage-binary", required=True)
@@ -781,7 +787,7 @@ def main(argv=None):
         elif args.command == "check":
             return 0 if check(args.key) else 1
         elif args.command == "sign":
-            sign(args.unsigned, args.key, args.out)
+            sign(args.unsigned, args.key, args.out, notes=args.notes)
         elif args.command == "build-system":
             if bool(args.image) == bool(args.tree):
                 raise ReleaseError("give either --image or --tree")

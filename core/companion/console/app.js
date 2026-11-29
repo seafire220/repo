@@ -1982,12 +1982,15 @@ async function loadUpdate() {
   text($("upd-version"), u.version === "0" ? "a development copy" : u.version);
   const pending = u.ready || u.found;
   const installer = u.installer || {};
+  // A whole-system update replaces the device's whole system (its data and settings kept): larger, and it restarts.
+  const whole = (p) => p && p.kind === "system";
+  const sized = (p) => (p && p.size ? " (" + (p.size >= 1e9 ? (p.size / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(p.size / 1e6)) + " MB") + ")" : "");
   let line = "";
   if (!u.can_update) line = "This copy of the software cannot be updated from here (it has no update key).";
-  else if (u.busy) line = "Fetching the update…";
-  else if (installer.state === "installing") line = "Installing version " + installer.version + "; the device restarts its software…";
-  else if (u.ready) line = "Version " + u.ready.version + " is ready to install.";
-  else if (u.found) line = "Version " + u.found.version + " is available.";
+  else if (u.busy) line = "Fetching the update" + sized(u.found) + "…";
+  else if (installer.state === "installing") line = (installer.message || ("Installing version " + installer.version + "; the device restarts its software…"));
+  else if (u.ready) line = (whole(u.ready) ? "A whole-system update, version " : "Version ") + u.ready.version + sized(u.ready) + ", is ready to install.";
+  else if (u.found) line = (whole(u.found) ? "A whole-system update, version " : "Version ") + u.found.version + sized(u.found) + ", is available.";
   else if (u.online && u.checked) line = "Up to date (checked " + new Date(u.checked * 1000).toLocaleString() + ").";
   else if (!u.online) line = "Updates come as files (no update address is set).";
   if (["installed", "rolled back", "failed"].includes(installer.state) && installer.message) line += " Last: " + installer.message;
@@ -2008,7 +2011,14 @@ $("btn-upd-check").addEventListener("click", async () => {
   loadUpdate().catch(() => {});
 });
 $("btn-upd-install").addEventListener("click", async () => {
-  if (!confirm("Install the update now? The character stops for a minute or two while the software restarts.")) return;
+  const u = await api("GET", "/api/update").catch(() => ({}));
+  const pending = u.ready || u.found || {};
+  const ask = pending.kind === "system"
+    ? "Put in the new system now? The device keeps its characters, memories, settings and Wi-Fi, keeps a copy of its " +
+      "system as it is, and restarts a few times over several minutes. Leave it plugged in. If the new system does not " +
+      "start properly, the device puts the old one back by itself."
+    : "Install the update now? The character stops for a minute or two while the software restarts.";
+  if (!confirm(ask)) return;
   try { await api("POST", "/api/update/install"); text($("upd-msg"), "Started."); } catch (err) { text($("upd-msg"), err.message); }
   setTimeout(() => loadUpdate().catch(() => {}), 1500);
 });
@@ -2026,7 +2036,7 @@ $("upd-file").addEventListener("change", async () => {
   text($("upd-msg"), "Checking the update file…");
   try {
     const r = await api("PUT", "/api/update/file", undefined, file);
-    text($("upd-msg"), "Version " + r.version + " checked and ready: press Install the update.");
+    text($("upd-msg"), (r.kind === "system" ? "Whole-system update " : "Version ") + r.version + " checked and ready: press Install the update.");
   } catch (err) { text($("upd-msg"), err.message); }
   $("upd-file").value = "";
   loadUpdate().catch(() => {});

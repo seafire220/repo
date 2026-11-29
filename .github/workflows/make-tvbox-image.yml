@@ -56,6 +56,11 @@ on:
         required: false
         default: ""
         type: string
+      system_update:
+        description: "Also make a whole-system update from it (unsigned, under Artifacts), for boxes already sold (docs/32-updates.md). From an ordinary card only: one serves every board, screen and edition"
+        required: false
+        default: false
+        type: boolean
       release:
         description: "The GitHub release: a draft to check first, published at once, or none (Artifacts only)"
         required: true
@@ -115,7 +120,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q mtools xz-utils file
+          sudo apt-get install -y -q mtools xz-utils file cpio zstd
           if command -v rustup >/dev/null; then
             rustup toolchain install stable --profile minimal
             rustup default stable
@@ -205,6 +210,29 @@ jobs:
           if [ "$INSTALLER" = true ]; then extra+=(--installer); fi
           if [ "$TOUCH" = true ]; then extra+=(--touch); fi
           sudo ./tvbox/check-image.sh "$RUNNER_TEMP/$STEM.img" --board "$BOARD" "${extra[@]}"
+
+      - name: Make a whole-system update from it (unsigned)
+        if: inputs.system_update && !inputs.installer && inputs.ssh_public_key == ''
+        env:
+          VERSION: ${{ inputs.version }}
+          STEM: ${{ steps.inputs.outputs.stem }}
+        run: |
+          # Its system partition, packed for boxes already sold to put in at their next start (they keep their own
+          # data and settings, board and screen, and go back to their old system if this one does not start).
+          # Sign it on your computer: python3 device/release.py sign companion-tvbox-VERSION-system.unsigned.update
+          sudo python3 device/release.py build-system --device tvbox --image "$RUNNER_TEMP/$STEM.img" \
+              --version "$VERSION" --unsigned --out "$RUNNER_TEMP/system-update"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/system-update"
+          echo "### Whole-system update $VERSION for TV boxes (unsigned): under this run's Artifacts" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.system_update && !inputs.installer && inputs.ssh_public_key == ''
+        with:
+          name: companion-tvbox-${{ inputs.version }}-system-unsigned
+          path: ${{ runner.temp }}/system-update/*.unsigned.update
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Compress it
         env:

@@ -2,12 +2,22 @@
 
 Status: 2026-11-20. Built and tested in software (`core/tests/test_updates.py`): signing, checking,
 downloading, the settings page, and the installer itself switching versions and going back. Not yet
-tried on a real Pi.
+tried on a real Pi. 2026-11-29: operating-system packages, one-off steps and whole-system updates
+(`core/tests/test_system_updates.py`, and the start-up part inside the real Raspberry Pi OS and Armbian
+start-up systems: "Whole-system updates", below).
 
 A device you have sold keeps getting your fixes. It looks for updates twice a day and installs them at
 night. Updates must be **signed with your key**: a device installs nothing else. If a new version does
 not start properly, the device goes back to the one before **by itself**. Characters, memories, keys,
 settings and Wi-Fi are never touched.
+
+An update can reach three depths, and each comes with its own way back:
+
+| Kind | Changes | Way back if it does not start |
+|---|---|---|
+| **Ordinary update** (most) | The device's own software: the core, the settings page, the stage, models, the device's own services | The version before, kept beside it (a minute) |
+| **Ordinary update with operating-system packages or one-off steps** | Also packages of the operating system (security fixes, a new library, the kernel) and small changes anywhere on the system | A copy of the whole system partition, made first; put back at the next start (a few minutes) |
+| **Whole-system update** (for a problem nothing else reaches) | The whole system partition, replaced by one from a new image | The same: a copy of the old system, put back at the next start |
 
 ## How it works
 
@@ -121,7 +131,117 @@ It refuses to sign with a key that doesn't match `device/config/update-key.pem`,
 
 **Python packages and models.** If a version needs a new Python package, add `--requirements FILE --wheels DIR`. The wheels must be built for 64-bit ARM, and they install from the update itself, never from the internet. To ship a new model, use `--models DIR`.
 
-**System packages.** A new operating-system package (`apt`) can't come in an update. Ship it in the next image, and keep updates working without it.
+## Operating-system packages and one-off steps
+
+An ordinary update can also carry **operating-system packages** (security fixes, a library a new version
+needs, a new kernel) and **one-off steps** (a short script for a change on devices already sold: a line in
+the boot settings, a setting outside the software). Either makes it an update that changes the system, and
+the device takes more care with it:
+
+1. It checks the update as usual, then **keeps a copy of its system partition** (about a third of its size,
+   on the data partition on a Pi; a few minutes).
+2. It marks the change as begun, where its start-up system will look (see "Whole-system updates" for how),
+   then puts in the new version, runs the steps it has not run before, and installs the packages: only those
+   newer than its own, from the update itself, never from the internet.
+3. It **restarts to try the change**. If the changed system answers as a new version must ("Starts
+   properly", above), the copy is deleted and the page says "Updated from ... to ...".
+4. If it does not answer within three starts, or **the power goes off part-way**, or a step or a package
+   fails, the start-up system **puts the copy back** at the next start, and the page says the device went
+   back to how it was before the update, and why.
+
+**One-off steps** are files in `device/steps/` (`device/steps/README.md` says how to write one). Every update
+carries all of them; each runs once on each device that has not run it, in name order, recorded in
+`/etc/companion/steps-done`. New cards record every step there is when they are built, so steps are only
+ever for devices made before them. A step must be safe to run twice.
+
+**Packages** come from the image the devices were made from, so they fit those devices. In step 1 of
+"Releasing an update", fill in two more boxes:
+- *os_packages*: `upgrade` for every pending fix of the image's operating system (the kernel among them), or
+  some package names (`libfoo1 bar`) for those and what they need;
+- *os_image*: the image's release, such as `device-image-2026.11.29` (it must be published: the devices you
+  sold were made from published images).
+
+The workflow then runs `device/os-packages.sh`, which opens the image (never changing it), refreshes its
+package lists from its own sources, downloads the packages, and gives them to `release.py build
+--os-packages`. The same works on your own Linux computer with `sudo ./device/os-packages.sh IMAGE FOLDER
+upgrade`. An update holds at most 700 MB.
+
+**The kernel** is the one part a copy cannot always undo: the boot partition holds one kernel, so a new kernel
+that does not start at all leaves nothing to fall back to. Carry a kernel only when it is needed, and try
+the update on your own device first.
+
+## Whole-system updates
+
+For when something has to change that no ordinary update reaches: a broken operating system, a mistake in
+how the system was put together, a change too large for packages. A whole-system update holds a complete
+system partition, taken from a new card image, and replaces the device's whole system with it, over Wi-Fi,
+while keeping everything that is the device's own.
+
+**What is kept:** everything the device saved (characters, memories, keys, settings: a Pi's whole data
+partition, a TV box's `/var/lib/companion`), and the device's own files on the system: its settings file
+(with the touch switch and a TV box's screen turn), its identity (`machine-id`, its name), its partitions'
+names (`fstab`), saved Wi-Fi, the time zone, its record of one-off steps, a TV box's board and screen
+settings. **What is not touched:** the boot partition (the kernel, the boot settings, the start-up system), so
+the way back always works; the device keeps its kernel, with its drivers kept from the old system if the new
+one has none for it (an ordinary update can bring the new system's kernel later).
+
+**How it goes:**
+
+```
+Settings page / at night      The installer (root)                 The start-up system (next start)
+download, check signature ──▶ check again; move it where only  ──▶ check its contents again
+                              root can reach; check the room;      keep a copy of the system as it is
+                              set the trigger; restart             put the new one in, the device's own
+                                                                   files and data kept; start it
+New system's first start:  answers? ── yes ──▶ confirmed: trigger off, copy deleted, "Updated the whole system"
+                                  └─ no (3 starts, or 10 minutes without an answer, or an emergency shell)
+                                         ──▶ the start-up system puts the copy back: "went back"
+```
+
+- **The trigger** is a word on the kernel's command line (`companion.system_update=data` or `=root`, in a Pi's
+  `cmdline.txt` or a TV box's `uEnv.txt`), with `panic=10` so a kernel that fails restarts rather than
+  stopping. The start-up system's step (`device/system-update/`) does nothing at all without it, so an
+  ordinary start is not slowed.
+- **A power cut** at any point is taken up at the next start: each step is written down before it begins,
+  and the device's own files are set aside before anything is removed.
+- **The new system's first starts are watched**: if it has not said it works within ten minutes, or falls
+  into its emergency shell, it starts again, and each start counts. After three, the old system goes back.
+- **It takes** a few minutes and several restarts; the screen says what is happening. Leave it plugged in.
+- **Room:** the card needs space for the update twice over (the download and the copy of the old system);
+  the device checks before it downloads, and again before it starts.
+
+**Which devices can take one:** cards built from 2026-11-29 on, and older devices once they have installed
+any ordinary update made since. That update brings the start-up part, and the installer gives it to the
+device's start-up system (as a kernel update would) the first time it is needed, or at once with the next
+update. A device whose software is older than that refuses a whole-system update; install the latest ordinary
+update first.
+
+**Releasing one:**
+
+1. **Build it.** **Actions → Make a device image** (or **Make a TV box image**) → **Run workflow**, with a
+   version newer than any update you have published, and *system_update* ticked. Build it from an ordinary
+   image: not the touch edition (one whole-system update serves both editions, since the touch switch is the
+   device's own), not an installer card or one with an SSH key (refused). It makes the image as usual, and
+   also `companion-<version>-system.unsigned.update` (about 1 GB), under the run's *Artifacts*.
+2. **Sign it**, on your computer:
+
+   ```bash
+   python3 device/release.py sign ~/Downloads/companion-2026.12.5-system-unsigned/companion-2026.12.5-system.unsigned.update --notes "What changed"
+   ```
+
+   It reads the whole system as it streams past (a minute or two), checks it carries your key, the update
+   address and the start-up part (so devices can go on updating), shows the kernels it has, and writes
+   `companion-2026.12.5-system.update` and `latest.json`.
+3. **Try it** on your own device: **Device → Software → choose an update file**.
+4. **Publish it** in the update repository, as for an ordinary update. A GitHub release file can be up to
+   2 GB.
+
+Devices take whichever update is newest when they look: one that skipped a whole-system update gets the next
+ordinary one instead. If the whole-system update fixed something every device needs, let later updates carry
+that fix too (as packages or a step), or publish the whole-system update again with a newer version.
+
+On a computer with Linux, `sudo python3 device/release.py build-system --image companion-2026.12.5.img`
+(`--device tvbox` for a box) does step 1 from an image you built yourself.
 
 ## TV boxes: their own updates
 
@@ -160,8 +280,11 @@ attached). Until its first release, boxes find nothing there and count themselve
 
 - A device installs only updates signed by your key, for its own product (`"product": "companion"` on a Raspberry Pi device, `"companion-tvbox"` on a TV box), whose contents match the signed hash, and **newer** than what it runs. That stops anyone replaying an old, signed version with a known bug, or giving one kind of device the other's software.
 - The key is checked twice: by the service that downloads, and again by the root installer. The installer never trusts the service's word.
+- The installer first copies an ordinary update where only root can reach it (`/data/system-update` on a Pi, `/.companion-system-update` on a TV box), and checks and installs that copy, so the service that downloaded it cannot change it in between. A whole-system update is moved there instead (it is large), and the start-up system checks its contents against the signed hash once more just before using it, when nothing else is running.
 - The update file's contents are unpacked only inside the new version's folder. Paths that would escape, and links of any kind, are refused.
-- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule and the updater (and on a TV box, its own fixed list in `tvbox/`).
+- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule, the updater and its start-up part (and on a TV box, its own fixed list in `tvbox/`). Operating-system packages and one-off steps change more, and so come with a copy of the system to go back to.
+- A whole-system update must carry your key, an update address and the start-up part, or the release tool will not sign it: devices that put it in would otherwise be locked out of later updates.
+- Tests never touch the computer they run on: away from a device (`COMPANION_ETC` moved), the installer neither restarts it, makes its start-up system again, nor copies or changes its system.
 - The update address can be plain or hijacked; it doesn't matter. Only your signature does.
 - Updates are fetched by the device, so nothing reaches into it from outside. It still answers only on its home network.
 
@@ -174,5 +297,10 @@ attached). Until its first release, boxes find nothing there and count themselve
 ## Not done yet
 
 - **A real Pi**: the installer has run as a real process against a stand-in system (`test_updates.py`), not on a device.
+  The whole-system updater has run inside the real start-up systems of Raspberry Pi OS (busybox) and Armbian
+  (klibc) under emulation, on loop-device partitions (`device/system-update/check-startup.py`, which every
+  image build now runs), but not yet on a device starting from its card (`15-hardware-test-plan.md`, T27–T32).
+- **A second kernel to fall back to**: a Pi could try a new kernel once with its firmware's `tryboot` and keep
+  the old one until the new one has started; packages bring kernels straight in for now.
 - **Updates in stages**: every device takes an update the night after it is published. Releasing to a few devices first would need a list of which ones, or a percentage in `latest.json`.
 - **Telling you an update failed**: a device that went back says so on its own settings page, but nothing reports it to you.

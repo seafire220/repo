@@ -137,6 +137,19 @@ check "licences and notices on board" sh -c "test -s '$ROOT/opt/companion/share/
 check "the board is noted ($BOARD)" grep -qx "board=$BOARD" "$ROOT/etc/companion-tvbox"
 check "the card starts with the board's device tree ($DTB)" sh -c "mtype -i '$BOOT' ::uEnv.txt | grep -qx 'FDT=/dtb/amlogic/$DTB' && mdir -i '$BOOT' '::dtb/amlogic/$DTB'"
 check "quiet start" sh -c "mtype -i '$BOOT' ::uEnv.txt | grep '^APPEND=' | grep -q logo.nologo"
+# Whole-system updates (docs/32-updates.md): their part in the start-up system, installed and in the start-up
+# system u-boot starts (uInitrd); and, where this computer can run 64-bit ARM programs, the start-up system's
+# own programs (klibc's) putting a stand-in system in and taking it out again.
+check "whole-system updates: their start-up part is installed" sh -c "test -x '$ROOT/opt/companion/updater/companion-system-update' && test -x '$ROOT/etc/initramfs-tools/hooks/companion-system-update' && test -x '$ROOT/etc/initramfs-tools/scripts/local-premount/companion-system-update'"
+mkdir -p "$WORK/startup"
+check "whole-system updates: the start-up system (uInitrd) carries them" sh -c "mcopy -n -i '$BOOT' ::uInitrd '$WORK/startup/uInitrd' && python3 '$HERE/../device/system-update/check-startup.py' --contents '$WORK/startup/uInitrd'"
+check "one-off steps: the device has a record of them" test -f "$ROOT/etc/companion/steps-done"
+if [ "$(uname -m)" = aarch64 ] || [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+    check "whole-system updates: the start-up system puts a system in, and back after three failed starts" \
+        python3 "$HERE/../device/system-update/check-startup.py" "$WORK/startup/uInitrd"
+else
+    echo "(skipped: running the start-up system's programs needs 64-bit ARM emulation, qemu-user-static)"
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -29,6 +29,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "$(id -u)" -eq 0 ] || { echo "run this with sudo" >&2; exit 1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$(mktemp -d)"
 ROOT="$WORK/root"
 LOOP=""
@@ -151,6 +152,23 @@ check "the screen's brightness can be set by the service" test -f "$ROOT/etc/ude
 check "quiet boot" sh -c "mtype -i '$IMG@@$BOOT_START' ::cmdline.txt | grep -q logo.nologo"
 check "no closed-source remote access (Raspberry Pi Connect)" sh -c "! dpkg-query --admindir='$ROOT/var/lib/dpkg' -W -f='\${db:Status-Abbrev}\n' rpi-connect-lite rpi-connect 2>/dev/null | grep -q '^.i'"
 check "licences and notices on board (the stage's libraries, the device's notice, the image's version)" sh -c "test -s '$ROOT/opt/companion/share/licenses/stage.txt' && test -s '$ROOT/opt/companion/core/companion/notices/device.txt' && test -s '$ROOT/etc/companion-image'"
+# Whole-system updates (docs/32-updates.md): their part in the start-up system, installed and in the start-up
+# system each kernel starts with (Pi 5: initramfs_2712, Pi 4: initramfs8); and, where this computer can run
+# 64-bit ARM programs, the start-up system's own programs putting a stand-in system in and taking it out again.
+check "whole-system updates: their start-up part is installed" sh -c "test -x '$ROOT/opt/companion/updater/companion-system-update' && test -x '$ROOT/etc/initramfs-tools/hooks/companion-system-update' && test -x '$ROOT/etc/initramfs-tools/scripts/local-premount/companion-system-update'"
+mkdir -p "$WORK/startup"
+for f in initramfs_2712 initramfs8; do
+    check "whole-system updates: the start-up system $f carries them" sh -c "mcopy -n -i '$IMG@@$BOOT_START' '::$f' '$WORK/startup/$f' && python3 '$HERE/system-update/check-startup.py' --contents '$WORK/startup/$f'"
+done
+check "one-off steps: the device has a record of them" test -f "$ROOT/etc/companion/steps-done"
+if [ "$(uname -m)" = aarch64 ] || [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+    STORE_ARG=()
+    [ "$PARTS" -ge 3 ] && STORE_ARG=(--data)
+    check "whole-system updates: the start-up system puts a system in, and back after three failed starts" \
+        python3 "$HERE/system-update/check-startup.py" "$WORK/startup/initramfs_2712" "${STORE_ARG[@]}"
+else
+    echo "(skipped: running the start-up system's programs needs 64-bit ARM emulation, qemu-user-static)"
+fi
 if [ "$PARTS" -ge 3 ]; then
     fstab="$ROOT/etc/fstab"
     check "power cuts: the system partition is read-only" sh -c "grep -E '^[^#]+ +/ +ext4 +[^ ]*\\bro\\b' '$fstab' && mtype -i '$IMG@@$BOOT_START' ::cmdline.txt | grep -qw ro"

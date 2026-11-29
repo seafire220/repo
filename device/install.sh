@@ -78,7 +78,7 @@ apt-get install -y -q --no-install-recommends \
     cage python3 python3-venv python3-numpy python3-aiohttp python3-pil \
     alsa-utils network-manager dnsmasq-base polkitd fonts-dejavu-core python3-qrcode avahi-daemon libnss-mdns \
     libegl1 libgles2 libgl1-mesa-dri libwayland-client0 libwayland-egl1 libxkbcommon0 \
-    espeak-ng-data espeak-ng ca-certificates curl openssl
+    espeak-ng-data espeak-ng ca-certificates curl openssl initramfs-tools xz-utils
 
 say "Creating the service user"
 if ! id companion >/dev/null 2>&1; then
@@ -142,6 +142,15 @@ install -m 0644 "$REPO/device/systemd/companion-core.service" "$REPO/device/syst
 install -m 0600 "$REPO/device/config/companion-usb.nmconnection" "$STAGING/system/"
 install -m 0644 "$REPO/device/config/polkit-companion.rules" "$STAGING/system/50-companion.rules"
 install -m 0755 "$REPO/device/updater/companion-update.py" "$STAGING/system/companion-update.py"
+# Whole-system updates' part in the start-up system (docs/32-updates.md, "Whole-system updates").
+install -m 0755 "$REPO/device/system-update/companion-system-update" "$REPO/device/system-update/initramfs-hook" \
+    "$REPO/device/system-update/initramfs-premount" "$STAGING/system/"
+# One-off steps for devices made before a change (docs/32-updates.md, "One-off steps"): every version
+# carries them; each runs once on each device that has not run it.
+install -d "$STAGING/steps"
+if ls "$REPO"/device/steps/*.sh >/dev/null 2>&1; then
+    install -m 0755 "$REPO"/device/steps/*.sh "$STAGING/steps/"
+fi
 
 # Software installed before versions had their own folders becomes the version before this one.
 if [ -d "$APP/core" ] && [ ! -L "$APP/core" ]; then
@@ -160,6 +169,15 @@ for part in core bin share; do ln -sfn "current/$part" "$APP/$part"; done
 if [ -n "$OLD" ] && [ "$OLD" != "releases/$VERSION" ]; then ln -sfn "$OLD" "$APP/previous"; fi
 install -d "$APP/updater"
 install -m 0755 "$REPO/device/updater/companion-update.py" "$APP/updater/companion-update.py"
+install -m 0755 "$REPO/device/system-update/companion-system-update" "$APP/updater/companion-system-update"
+# A device installed now has what every one-off step so far brings (they are for devices made before).
+install -d /etc/companion
+if [ ! -f /etc/companion/steps-done ]; then
+    : > /etc/companion/steps-done
+    for step in "$REL"/steps/*.sh; do
+        [ -e "$step" ] && basename "$step" >> /etc/companion/steps-done
+    done
+fi
 
 say "Setting up Python"
 if [ ! -x "$APP/venv/bin/python" ]; then
@@ -310,6 +328,33 @@ if [ -f "$BOOT/config.txt" ] && ! grep -q "Character device" "$BOOT/config.txt";
 fi
 if [ -f "$BOOT/cmdline.txt" ] && ! grep -q "logo.nologo" "$BOOT/cmdline.txt"; then
     sed -i '1 s/$/ quiet loglevel=3 logo.nologo vt.global_cursor_default=0/' "$BOOT/cmdline.txt"
+fi
+
+say "The start-up system: its part of whole-system updates"
+# A step in the start-up system (initramfs-tools) that does nothing unless the updater asks for it on the
+# kernel's command line: then it puts a whole new system in, or puts the old one back (device/system-update/).
+install -d /etc/initramfs-tools/hooks /etc/initramfs-tools/scripts/local-premount
+install -m 0755 "$REPO/device/system-update/initramfs-hook" /etc/initramfs-tools/hooks/companion-system-update
+install -m 0755 "$REPO/device/system-update/initramfs-premount" \
+    /etc/initramfs-tools/scripts/local-premount/companion-system-update
+if [ "$IMAGE" = 1 ]; then
+    # In an image being built, the start-up system is made for each kernel there. Working out which drivers
+    # a start needs (MODULES=dep) cannot be done from inside an image, so this one carries most drivers, as
+    # Raspberry Pi OS's own start-up system does; the device's later kernel updates make theirs as usual.
+    install -d /etc/initramfs-tools/conf.d
+    printf 'MODULES=most\n' > /etc/initramfs-tools/conf.d/zz-companion-image.conf
+    for kernel in /usr/lib/modules/*; do
+        [ -d "$kernel" ] || continue
+        kernel="$(basename "$kernel")"
+        if [ -e "/boot/initrd.img-$kernel" ]; then
+            update-initramfs -u -k "$kernel"
+        else
+            update-initramfs -c -k "$kernel"
+        fi
+    done
+    rm -f /etc/initramfs-tools/conf.d/zz-companion-image.conf
+else
+    update-initramfs -u -k all
 fi
 
 say "Enabling the services"

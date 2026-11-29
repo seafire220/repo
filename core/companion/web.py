@@ -1073,16 +1073,18 @@ class Console:
         with open(path, "wb") as f:
             async for chunk in request.content.iter_chunked(1024 * 1024):
                 size += len(chunk)
-                if size > updates_module.MAX_UPDATE:
+                if size > updates_module.MAX_SYSTEM_UPDATE:
                     f.close()
                     os.remove(path)
-                    raise web.HTTPRequestEntityTooLarge(max_size=updates_module.MAX_UPDATE, actual_size=size)
+                    raise web.HTTPRequestEntityTooLarge(max_size=updates_module.MAX_SYSTEM_UPDATE, actual_size=size)
                 f.write(chunk)
         try:
-            manifest = self.device.updates.accept(path)
+            # A whole-system update is large: checking it reads all of it, so that is done aside.
+            manifest = await asyncio.to_thread(self.device.updates.accept, path)
         except updates_module.UpdateError as error:
             raise web.HTTPBadRequest(text=str(error))
-        return web.json_response({"ok": True, "version": manifest["version"], "notes": manifest.get("notes", "")})
+        return web.json_response({"ok": True, "version": manifest["version"], "notes": manifest.get("notes", ""),
+                                  "kind": manifest.get("kind", "software")})
 
     async def rollback_update(self, request):
         try:

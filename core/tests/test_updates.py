@@ -57,6 +57,7 @@ class Workshop:
         self.folder = folder
         self.private, self.public = make_key(folder)
         self.tool = load_release_tool()
+        self.tool.STEPS = os.path.join(folder, "steps")        # one-off steps: none unless a test makes some
         self.stage = os.path.join(folder, "stage-binary")
         with open(self.stage, "wb") as f:
             f.write(b"\x7fELF fake stage for tests")
@@ -337,7 +338,9 @@ class FetchTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(found["url"].endswith("/updates/companion-2026.12.1.update"), "relative to latest.json")
         await device_side.download(found)
         status = device_side.status()
-        self.assertEqual(status["ready"], {"version": "2026.12.1", "notes": "Better memory."})
+        self.assertEqual({k: status["ready"][k] for k in ("version", "notes", "kind")},
+                         {"version": "2026.12.1", "notes": "Better memory.", "kind": "software"})
+        self.assertGreater(status["ready"]["size"], 0)
         self.assertEqual(device_side.request_install(), "2026.12.1")
         with open(os.path.join(self.data, "updates", "request.json")) as f:
             request = json.load(f)
@@ -407,9 +410,9 @@ class SettingsPageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 400)
         with open(self.shop.make("2026.12.1", notes="Kinder."), "rb") as f:
             r = await self.client.put("/api/update/file", data=f.read(), headers=h)
-        self.assertEqual(await r.json(), {"ok": True, "version": "2026.12.1", "notes": "Kinder."})
+        self.assertEqual(await r.json(), {"ok": True, "version": "2026.12.1", "notes": "Kinder.", "kind": "software"})
         status = await (await self.client.get("/api/update")).json()
-        self.assertEqual(status["ready"], {"version": "2026.12.1", "notes": "Kinder."})
+        self.assertEqual({k: status["ready"][k] for k in ("version", "notes")}, {"version": "2026.12.1", "notes": "Kinder."})
         r = await self.client.post("/api/update/install", headers=h)
         self.assertEqual(r.status, 200)
         request = os.path.join(self.device.data_dir, "updates", "request.json")

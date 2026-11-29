@@ -22,6 +22,16 @@ on:
         required: false
         default: ""
         type: string
+      os_packages:
+        description: "Operating-system packages to carry: 'upgrade' (every pending fix of the image's system, the kernel among them), some package names, or empty for none. Devices keep a copy of their system first and go back to it if the change does not start"
+        required: false
+        default: ""
+        type: string
+      os_image:
+        description: "With packages: the published image release the devices were made from, to work them out against (for example tvbox-image-2026.11.29)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -62,13 +72,39 @@ jobs:
       - name: Check the screen program's licence list matches its libraries
         run: python3 stage/tools/notices.py --check
 
+      - name: Fetch the operating-system packages (if asked)
+        if: inputs.os_packages != ''
+        env:
+          PACKAGES: ${{ inputs.os_packages }}
+          IMAGE_RELEASE: ${{ inputs.os_image }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! printf '%s' "$IMAGE_RELEASE" | grep -Eq '^tvbox-image-[0-9.]+$'; then
+            echo "::error::With packages, give the image release the devices were made from (for example tvbox-image-2026.11.29)"
+            exit 1
+          fi
+          if ! printf '%s' "$PACKAGES" | grep -Eq '^[a-z0-9][a-z0-9.+ -]*$'; then
+            echo "::error::Packages are 'upgrade' or package names separated by spaces"
+            exit 1
+          fi
+          sudo apt-get install -y -q qemu-user-static binfmt-support
+          command -v gh >/dev/null || sudo apt-get install -y -q gh
+          # The ordinary image (not the touch edition: both have the same packages).
+          gh release download "$IMAGE_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern 'companion-tvbox-*.img.xz' --dir "$RUNNER_TEMP/image"
+          image="$(ls "$RUNNER_TEMP"/image/*.img.xz | grep -v -- '-touch' | head -n 1)"
+          # shellcheck disable=SC2086
+          sudo ./device/os-packages.sh "$image" "$RUNNER_TEMP/debs" $PACKAGES
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/debs"
+          rm -rf "$RUNNER_TEMP/image"
+          echo "OS_PACKAGES=--os-packages $RUNNER_TEMP/debs" >> "$GITHUB_ENV"
+
       - name: Make the TV box update (unsigned)
         env:
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
           python3 device/release.py build --device tvbox --unsigned --version "$VERSION" --notes "$NOTES" \
-              --stage-binary stage/target/aarch64-unknown-linux-gnu/release/stage --out dist
+              --stage-binary stage/target/aarch64-unknown-linux-gnu/release/stage --out dist ${OS_PACKAGES:-}
           cp stage/target/aarch64-unknown-linux-gnu/release/stage dist/stage-aarch64
 
       - uses: actions/upload-artifact@v4

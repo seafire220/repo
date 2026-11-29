@@ -41,7 +41,8 @@ def make_old_system(root):
     """A stand-in for a device's system partition, as a TV box has it (its data inside)."""
     write(os.path.join(root, "etc", "hostname"), "my-device\n")
     write(os.path.join(root, "etc", "default", "companion"), "COMPANION_TOUCH=on\n")
-    write(os.path.join(root, "etc", "passwd"), "root:x:0:0::/root:/bin/sh\ncompanion:x:999:999::/var/lib/companion:/usr/sbin/nologin\n")
+    write(os.path.join(root, "etc", "passwd"),
+          "root:x:0:0::/root:/bin/sh\ncompanion:x:999:999::/var/lib/companion:/usr/sbin/nologin\n")
     write(os.path.join(root, "etc", "fstab"), "UUID=1234 / ext4 defaults 0 1\nLABEL=BOOT /boot vfat defaults 0 2\n")
     write(os.path.join(root, "etc", "machine-id"), "0123456789abcdef0123456789abcdef\n")
     write(os.path.join(root, "etc", "NetworkManager", "system-connections", "Home.nmconnection"), "[wifi]\nssid=Home\n", 0o600)
@@ -59,7 +60,8 @@ def make_new_tree(tree):
     """A new system as an image has it: its own names for things, an empty data folder, its own kernel."""
     write(os.path.join(tree, "etc", "hostname"), "image\n")
     write(os.path.join(tree, "etc", "default", "companion"), "#COMPANION_TOUCH=on\n")
-    write(os.path.join(tree, "etc", "passwd"), "root:x:0:0::/root:/bin/sh\ncompanion:x:990:990::/var/lib/companion:/usr/sbin/nologin\n")
+    write(os.path.join(tree, "etc", "passwd"),
+          "root:x:0:0::/root:/bin/sh\ncompanion:x:990:990::/var/lib/companion:/usr/sbin/nologin\n")
     write(os.path.join(tree, "etc", "fstab"), "UUID=9999 / ext4 defaults 0 1\n")
     write(os.path.join(tree, "etc", "companion", "steps-done"), "0001-first.sh\n0002-second.sh\n")
     write(os.path.join(tree, "usr", "lib", "modules", "6.6-new", "kernel", "driver.ko"), "new kernel's driver")
@@ -260,6 +262,371 @@ class StartUpScriptTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.here("usr", "bin", "old-tool")))
         self.assertFalse(os.path.exists(os.path.join(self.su.store, "state")))
         self.assertFalse(os.path.exists(self.su.run_dir))
+
+
+UPDATE_ADDRESS = "https://github.com/seafire220/update-repo/releases/latest/download/latest.json"
+
+
+def device_system(tree, public_key, version="2026.12.5", product=None, kernels=("6.6-new",)):
+    """A system as a device image has it, enough for the release tool's checks."""
+    release = os.path.join(tree, "opt", "companion", "releases", version)
+    write(os.path.join(release, "core", "companion", "VERSION"), version + "\n")
+    write(os.path.join(release, "share", "update.json"),
+          json.dumps(dict({"url": UPDATE_ADDRESS}, **({"product": product} if product else {}))))
+    shutil.copyfile(public_key, os.path.join(release, "share", "update-key.pem"))
+    os.symlink("releases/" + version, os.path.join(tree, "opt", "companion", "current"))
+    for need in ("opt/companion/updater/companion-update.py", "opt/companion/updater/companion-system-update",
+                 "etc/initramfs-tools/hooks/companion-system-update",
+                 "etc/initramfs-tools/scripts/local-premount/companion-system-update"):
+        write(os.path.join(tree, need), "#!/bin/sh\n", 0o755)
+    for kernel in kernels:
+        write(os.path.join(tree, "usr", "lib", "modules", kernel, "modules.dep"), "")
+    write(os.path.join(tree, "etc", "hostname"), "image\n")
+    os.makedirs(os.path.join(tree, "var", "lib", "companion"), exist_ok=True)
+    write(os.path.join(tree, "var", "lib", "companion", "made-by-the-image.json"), "{}")
+
+
+class ReleaseToolTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.shop = Workshop(self.dir.name)
+        self.tree = os.path.join(self.dir.name, "tree")
+        device_system(self.tree, self.shop.public)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def build(self, **kw):
+        out = os.path.join(self.dir.name, "dist")
+        return self.shop.tool.build_system(tree=self.tree, out=out, public_key=self.shop.public,
+                                           **dict({"unsigned": True}, **kw))
+
+    def test_a_whole_system_update_is_made_from_a_system_and_signed_on_the_owners_computer(self):
+        unsigned = self.build()
+        self.assertTrue(unsigned.endswith("companion-2026.12.5-system.unsigned.update"))
+        signed = self.shop.tool.sign(unsigned, self.shop.private, public_key=self.shop.public,
+                                     notes="Fixes the sound on some boards.")
+        self.assertTrue(signed.endswith("companion-2026.12.5-system.update"))
+        with open(os.path.join(os.path.dirname(signed), "latest.json")) as f:
+            latest = json.load(f)
+        self.assertEqual((latest["kind"], latest["version"], latest["url"]),
+                         ("system", "2026.12.5", "companion-2026.12.5-system.update"))
+        from companion import updates
+        manifest = updates.read_update(signed, self.shop.public, installed="2026.11.20")
+        self.assertEqual((manifest["kind"], manifest["kernels"]), ("system", ["6.6-new"]))
+        self.assertEqual((manifest["notes"], latest["notes"]), ("Fixes the sound on some boards.",) * 2)
+        self.assertGreater(manifest["system_unpacked"], 0)
+        with tarfile.open(signed) as t:
+            self.assertEqual(t.getnames(), ["manifest.json", "manifest.sig", "system.tar.xz"])
+            names = subprocess.run(["tar", "-tJf", "-"], input=t.extractfile("system.tar.xz").read(),
+                                   capture_output=True).stdout.decode().split()
+        self.assertIn("./opt/companion/current", names)
+        self.assertIn("./var/lib/companion/", names, "the data folder itself")
+        self.assertNotIn("./var/lib/companion/made-by-the-image.json", names, "but nothing in it: devices keep theirs")
+        with self.assertRaises(updates.UpdateError):
+            updates.read_update(signed, self.shop.public, installed="2026.12.5")    # not newer
+        with self.assertRaises(updates.UpdateError):
+            updates.read_update(signed, self.shop.public, installed="2026.11.20", product="companion-tvbox")
+
+    def test_a_system_devices_could_not_go_on_with_is_refused(self):
+        tool = self.shop.tool
+        with self.assertRaisesRegex(tool.ReleaseError, "not 2026.12.6"):
+            self.build(version="2026.12.6")
+        with self.assertRaisesRegex(tool.ReleaseError, "TV boxes"):
+            self.build(kind="tvbox")
+        os.remove(os.path.join(self.tree, "etc", "initramfs-tools", "hooks", "companion-system-update"))
+        with self.assertRaisesRegex(tool.ReleaseError, "later whole-system updates"):
+            self.build()
+        write(os.path.join(self.tree, "etc", "initramfs-tools", "hooks", "companion-system-update"), "#!/bin/sh\n", 0o755)
+        write(os.path.join(self.tree, "root", ".ssh", "authorized_keys"), "ssh-ed25519 AAAA test")
+        with self.assertRaisesRegex(tool.ReleaseError, "SSH"):
+            self.build()
+        os.remove(os.path.join(self.tree, "root", ".ssh", "authorized_keys"))
+        _, stranger = __import__("test_updates").make_key(self.dir.name, "stranger")
+        shutil.copyfile(stranger, os.path.join(self.tree, "opt", "companion", "releases", "2026.12.5", "share",
+                                               "update-key.pem"))
+        with self.assertRaisesRegex(tool.ReleaseError, "different update key"):
+            self.build()
+
+    def test_ordinary_updates_carry_one_off_steps_and_packages(self):
+        tool = self.shop.tool
+        write(os.path.join(tool.STEPS, "0001-fix-boot.sh"), "echo fixed\n", 0o755)
+        packages = os.path.join(self.dir.name, "debs")
+        write(os.path.join(packages, "libfoo1_1.2-1_arm64.deb"), "a package")
+        write(os.path.join(packages, "foo-data_1.2-1_all.deb"), "another")
+        built = self.shop.make("2026.12.1")
+        with tarfile.open(built) as t:
+            manifest = json.loads(t.extractfile("manifest.json").read())
+        self.assertEqual((manifest["steps"], manifest["os_packages"]), (["0001-fix-boot.sh"], []))
+        built = tool.build("2026.12.2", self.shop.stage, self.shop.private, os.path.join(self.dir.name, "d2"),
+                           any_arch=True, public_key=self.shop.public, packages_folder=packages)
+        with tarfile.open(built) as t:
+            manifest = json.loads(t.extractfile("manifest.json").read())
+        self.assertEqual(manifest["os_packages"], ["foo-data_1.2-1_all.deb", "libfoo1_1.2-1_arm64.deb"])
+        payload = __import__("test_updates").payload_of(built)
+        self.assertEqual(payload["os/libfoo1_1.2-1_arm64.deb"], b"a package")
+        self.assertIn("steps/0001-fix-boot.sh", payload)
+        self.assertIn("system/companion-system-update", payload, "the start-up system's part rides along")
+        write(os.path.join(packages, "bar_1.0_amd64.deb"), "for a PC")
+        with self.assertRaisesRegex(tool.ReleaseError, "not a package for the devices"):
+            tool.build("2026.12.3", self.shop.stage, self.shop.private, os.path.join(self.dir.name, "d3"),
+                       any_arch=True, public_key=self.shop.public, packages_folder=packages)
+
+
+class SystemInstallerTest(unittest.TestCase):
+    """device/updater/companion-update.py's side of system updates, against a stand-in device."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = self.dir.name
+        self.shop = Workshop(root)
+        self.app = fake_app(root, "2026.11.20", self.shop.public, url=UPDATE_ADDRESS)
+        self.data = os.path.join(root, "data")
+        self.etc = os.path.join(root, "etc-root")
+        self.store = os.path.join(root, "store")
+        self.cmdline_txt = os.path.join(root, "cmdline.txt")
+        self.proc_cmdline = os.path.join(root, "proc-cmdline")
+        self.rebooted = os.path.join(root, "rebooted")
+        self.live = os.path.join(root, "live-root")
+        self.installed_debs = os.path.join(root, "apt.log")
+        os.makedirs(os.path.join(self.data, "updates"))
+        os.makedirs(self.etc)
+        write(self.cmdline_txt, "console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 rootwait quiet ro\n")
+        write(self.proc_cmdline, "console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 rootwait quiet ro\n")
+        write(os.path.join(self.live, "usr", "bin", "tool"), "the system as it is")
+        self.calls = os.path.join(root, "systemctl.log")
+        self.systemctl = os.path.join(root, "systemctl")
+        write(self.systemctl, "#!/bin/sh\necho \"$@\" >> %s\ncase \"$1\" in is-active) echo active;; show) echo 0;; esac\n"
+              % self.calls, 0o755)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.dir.cleanup()
+
+    def env(self, **more):
+        env = dict(os.environ, COMPANION_APP=self.app, COMPANION_DATA=self.data, COMPANION_ETC=self.etc,
+                   COMPANION_SYSTEMCTL=self.systemctl, COMPANION_HEALTH_WAIT="3", COMPANION_STAGE_WATCH="0",
+                   COMPANION_HEALTH="http://127.0.0.1:%d/api/health" % self.server.server_address[1],
+                   COMPANION_SYSTEM_STORE=self.store, COMPANION_BOOT_CONFIG=self.cmdline_txt,
+                   COMPANION_CMDLINE=self.proc_cmdline, COMPANION_REBOOT="touch %s" % self.rebooted,
+                   COMPANION_INITRAMFS_READY="yes", COMPANION_SYSTEM_SIZE="20000000", COMPANION_LIVE_ROOT=self.live,
+                   COMPANION_OS_INSTALL="sh -c 'echo \"$@\" >> %s' apt" % self.installed_debs)
+        env.update(more)
+        return env
+
+    def run_installer(self, request=None, boot=False, **env):
+        if request is not None:
+            with open(os.path.join(self.data, "updates", "request.json"), "w") as f:
+                json.dump(request, f)
+        args = [sys.executable, INSTALLER] + (["--boot"] if boot else [])
+        done = subprocess.run(args, env=self.env(**env), capture_output=True, text=True, timeout=300)
+        self.output = done.stdout + done.stderr
+        try:
+            with open(os.path.join(self.data, "updates", "status.json")) as f:
+                return done.returncode, json.load(f)
+        except OSError:
+            return done.returncode, {}
+
+    def state(self):
+        with open(os.path.join(self.store, "state")) as f:
+            return dict(line.split("=", 1) for line in f.read().splitlines())
+
+    def system_bundle(self, version="2026.12.5"):
+        tree = os.path.join(self.dir.name, "tree-" + version)
+        device_system(tree, self.shop.public, version)
+        built = self.shop.tool.build_system(tree=tree, key=self.shop.private, out=os.path.join(self.dir.name, "sys"),
+                                            public_key=self.shop.public)
+        target = os.path.join(self.data, "updates", os.path.basename(built))
+        os.replace(built, target)
+        return target
+
+    def test_a_whole_system_update_is_checked_kept_by_root_and_put_in_at_the_next_start(self):
+        bundle = self.system_bundle()
+        code, status = self.run_installer({"do": "install", "bundle": bundle})
+        self.assertEqual((code, status["state"], status["kind"]), (0, "installing", "system"), self.output)
+        state = self.state()
+        self.assertEqual((state["STATE"], state["VERSION"], state["BUNDLE"]),
+                         ("staged", "2026.12.5", "system-2026.12.5.update"))
+        with tarfile.open(os.path.join(self.store, state["BUNDLE"])) as t:
+            manifest = json.loads(t.extractfile("manifest.json").read())
+        self.assertEqual(state["SHA256"], manifest["system_sha256"])
+        self.assertEqual(os.stat(self.store).st_mode & 0o777, 0o700, "the store is root's alone")
+        self.assertEqual(os.stat(os.path.join(self.store, state["BUNDLE"])).st_mode & 0o777, 0o600)
+        self.assertFalse(os.path.exists(bundle), "moved out of the service's reach")
+        with open(self.cmdline_txt) as f:
+            self.assertEqual(f.read(), "console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 rootwait quiet ro "
+                                       "companion.system_update=root panic=10\n")
+        self.assertTrue(os.path.exists(self.rebooted))
+
+    def test_a_device_whose_start_up_system_cannot_do_it_refuses(self):
+        bundle = self.system_bundle()
+        code, status = self.run_installer({"do": "install", "bundle": bundle}, COMPANION_INITRAMFS_READY="no")
+        self.assertEqual((code, status["state"]), (1, "failed"))
+        self.assertIn("install the latest ordinary update first", status["message"])
+        self.assertFalse(os.path.exists(self.rebooted))
+        with open(self.cmdline_txt) as f:
+            self.assertNotIn("companion.system_update", f.read())
+
+    def staged_trial(self, **values):
+        os.makedirs(self.store, mode=0o700, exist_ok=True)
+        write(os.path.join(self.store, "state"), "".join("%s=%s\n" % kv for kv in dict(
+            {"STATE": "trial", "VERSION": "2026.12.5", "BUNDLE": "system-2026.12.5.update", "SHA256": "ab" * 32,
+             "ATTEMPTS": "1", "RESTORES": "0"}, **values).items()))
+        write(os.path.join(self.store, "info.json"), json.dumps({"kind": "system", "version": "2026.12.5",
+                                                                 "previous": "2026.11.20", "kernels": ["6.6-new"]}))
+        write(os.path.join(self.store, "system-2026.12.5.update"), "the update")
+        write(os.path.join(self.store, "previous.tar.xz"), "the copy")
+        write(os.path.join(self.store, "panic-added"), "1\n")
+        write(os.path.join(self.store, "log"), "2026-12-05 03:00:00 the new system is in; starting it\n")
+        for path in (self.cmdline_txt, self.proc_cmdline):
+            write(path, "console=tty1 root=PARTUUID=1234-02 rootwait quiet ro companion.system_update=root panic=10\n")
+
+    def test_at_start_a_new_system_that_answers_is_confirmed_and_tidied_away(self):
+        self.staged_trial()
+        Health.version = "2026.12.5"
+        code, status = self.run_installer(boot=True)
+        self.assertEqual((code, status["state"], status["kind"]), (0, "installed", "system"), self.output)
+        self.assertIn("Updated the whole system from 2026.11.20 to 2026.12.5", status["message"])
+        self.assertIn("still starts its own kernel", status["message"])
+        with open(self.cmdline_txt) as f:
+            self.assertEqual(f.read(), "console=tty1 root=PARTUUID=1234-02 rootwait quiet ro\n", "trigger and panic=10 gone")
+        self.assertEqual(sorted(os.listdir(self.store)), ["last-log"], "the update and the copy are removed")
+        self.assertFalse(os.path.exists(self.rebooted))
+
+    def test_at_start_a_new_system_that_does_not_answer_is_sent_back(self):
+        self.staged_trial()
+        Health.version = "2026.11.20"
+        code, status = self.run_installer(boot=True)
+        self.assertEqual((code, status["state"]), (1, "installing"))
+        self.assertIn("put the old one back", status["message"])
+        self.assertEqual(self.state()["ATTEMPTS"], "3", "the next start puts the old system back")
+        self.assertTrue(os.path.exists(self.rebooted))
+
+    def test_at_start_what_the_start_up_system_undid_or_refused_is_reported(self):
+        self.staged_trial(STATE="restored")
+        code, status = self.run_installer(boot=True)
+        self.assertEqual((code, status["state"]), (0, "rolled back"), self.output)
+        self.assertIn("did not start properly", status["message"])
+        with open(self.cmdline_txt) as f:
+            self.assertNotIn("companion.system_update", f.read())
+        self.staged_trial(STATE="failed")
+        write(os.path.join(self.store, "log"), "2026-12-05 03:00:00 the update file is damaged: nothing changed\n")
+        code, status = self.run_installer(boot=True)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("the update file is damaged: nothing changed", status["message"])
+
+    def test_a_waiting_update_whose_trigger_was_lost_is_started_again_once(self):
+        self.staged_trial(STATE="staged")
+        write(self.proc_cmdline, "console=tty1 root=PARTUUID=1234-02 rootwait quiet ro\n")   # this start had none
+        code, status = self.run_installer(boot=True)
+        self.assertEqual(status["state"], "installing")
+        self.assertTrue(os.path.exists(self.rebooted))
+        os.remove(self.rebooted)
+        write(self.proc_cmdline, "console=tty1 root=PARTUUID=1234-02 rootwait quiet ro companion.system_update=root\n")
+        code, status = self.run_installer(boot=True)
+        self.assertEqual(status["state"], "failed", "the start-up system had its chance and did nothing")
+        self.assertFalse(os.path.exists(self.rebooted))
+        with open(self.cmdline_txt) as f:
+            self.assertNotIn("companion.system_update", f.read())
+
+    def test_a_trigger_left_with_nothing_waiting_is_taken_away(self):
+        os.makedirs(self.store, mode=0o700)
+        write(self.cmdline_txt, "console=tty1 root=PARTUUID=1234-02 rootwait companion.system_update=root\n")
+        code, _ = self.run_installer(boot=True)
+        self.assertEqual(code, 0)
+        with open(self.cmdline_txt) as f:
+            self.assertEqual(f.read(), "console=tty1 root=PARTUUID=1234-02 rootwait\n")
+
+    def packages_update(self, step="echo ran > \"$COMPANION_ROOT/step-ran\"\n"):
+        write(os.path.join(self.shop.tool.STEPS, "0001-first.sh"), step, 0o755)
+        packages = os.path.join(self.dir.name, "debs")
+        write(os.path.join(packages, "libfoo1_1.2-1_arm64.deb"), "a package")
+        built = self.shop.tool.build("2026.12.1", self.shop.stage, self.shop.private, os.path.join(self.dir.name, "d"),
+                                     any_arch=True, public_key=self.shop.public, packages_folder=packages)
+        target = os.path.join(self.data, "updates", os.path.basename(built))
+        os.replace(built, target)
+        return target
+
+    def test_an_update_with_packages_keeps_a_copy_then_restarts_to_try_the_change(self):
+        bundle = self.packages_update()
+        code, status = self.run_installer({"do": "install", "bundle": bundle})
+        self.assertEqual((code, status["state"], status["kind"]), (0, "installing", "packages"), self.output)
+        self.assertIn("1 operating-system package", status["message"])
+        self.assertTrue(os.path.isfile(os.path.join(self.store, "previous.tar.xz")), "a copy of the system first")
+        self.assertEqual((self.state()["STATE"], self.state()["ATTEMPTS"]), ("trial", "0"))
+        with open(self.cmdline_txt) as f:
+            self.assertIn("companion.system_update=root", f.read())
+        with open(os.path.join(self.etc, "step-ran")) as f:
+            self.assertEqual(f.read(), "ran\n")
+        with open(os.path.join(self.etc, "etc", "companion", "steps-done")) as f:
+            self.assertEqual(f.read(), "0001-first.sh\n")
+        with open(self.installed_debs) as f:
+            self.assertIn("/os/libfoo1_1.2-1_arm64.deb", f.read())
+        self.assertEqual(os.readlink(os.path.join(self.app, "current")), "releases/2026.12.1")
+        self.assertTrue(os.path.exists(self.rebooted))
+        self.assertFalse(os.path.exists(bundle))
+        # The next start: the changed system answers, so it is kept.
+        os.remove(self.rebooted)
+        Health.version = "2026.12.1"
+        write(self.proc_cmdline, "console=tty1 root=PARTUUID=1234-02 rootwait companion.system_update=root\n")
+        code, status = self.run_installer(boot=True)
+        self.assertEqual((code, status["state"]), (0, "installed"), self.output)
+        self.assertEqual(os.readlink(os.path.join(self.app, "previous")), "releases/2026.11.20")
+        with open(self.cmdline_txt) as f:
+            self.assertNotIn("companion.system_update", f.read())
+        self.assertEqual(sorted(os.listdir(self.store)), ["last-log"] if os.path.exists(
+            os.path.join(self.store, "last-log")) else [])
+
+    def test_a_step_that_fails_restarts_to_put_the_system_back(self):
+        bundle = self.packages_update(step="echo 'the boot settings were not as expected' >&2\nexit 3\n")
+        code, status = self.run_installer({"do": "install", "bundle": bundle})
+        self.assertEqual((code, status["state"]), (1, "installing"))
+        self.assertIn("restarting to put the system back", status["message"])
+        self.assertEqual(self.state()["STATE"], "changing", "the start-up system puts the copy back")
+        self.assertTrue(os.path.exists(self.rebooted))
+        self.assertFalse(os.path.exists(self.installed_debs), "no packages after a failed step")
+        # As the start-up system leaves it once the copy is back:
+        write(os.path.join(self.store, "state"), "STATE=restored\nVERSION=2026.12.1\nBUNDLE=\nSHA256=\nATTEMPTS=0\nRESTORES=1\n")
+        code, status = self.run_installer(boot=True)
+        self.assertEqual(status["state"], "rolled back")
+        self.assertIn("the boot settings were not as expected", status["message"])
+
+    def test_steps_already_run_need_no_copy_and_no_restart(self):
+        write(os.path.join(self.etc, "etc", "companion", "steps-done"), "0001-first.sh\n")
+        write(os.path.join(self.shop.tool.STEPS, "0001-first.sh"), "exit 1\n", 0o755)
+        bundle = self.shop.make("2026.12.1")
+        target = os.path.join(self.data, "updates", os.path.basename(bundle))
+        os.replace(bundle, target)
+        Health.version = "2026.12.1"
+        code, status = self.run_installer({"do": "install", "bundle": target})
+        self.assertEqual((code, status["state"]), (0, "installed"), self.output)
+        self.assertFalse(os.path.exists(os.path.join(self.store, "previous.tar.xz")))
+        self.assertFalse(os.path.exists(self.rebooted))
+
+
+class CommandLineTest(unittest.TestCase):
+    """The installer's edits of the kernel's command line (a Pi's cmdline.txt, a TV box's uEnv.txt)."""
+
+    def test_the_trigger_goes_in_and_comes_out_leaving_the_rest_as_it_was(self):
+        installer = __import__("test_updates").load_installer()
+        pi = "console=serial0,115200 console=tty1 root=PARTUUID=27b94958-02 rootfstype=ext4 rootwait quiet ro\n"
+        text, panic = installer.edit_command_line(pi, add="data")
+        self.assertTrue(panic)
+        self.assertTrue(text.endswith(" ro companion.system_update=data panic=10\n"))
+        back, _ = installer.edit_command_line(text, drop_panic=True)
+        self.assertEqual(back, pi)
+        uenv = ("LINUX=/zImage\nINITRD=/uInitrd\nFDT=/dtb/amlogic/x.dtb\n"
+                "APPEND=root=UUID=9b4f rootflags=data=writeback rw rootwait console=tty0 panic=5\n")
+        text, panic = installer.edit_command_line(uenv, add="root", uenv=True)
+        self.assertFalse(panic, "a panic= setting of its own is kept")
+        self.assertIn("APPEND=root=UUID=9b4f rootflags=data=writeback rw rootwait console=tty0 panic=5 "
+                      "companion.system_update=root\n", text)
+        self.assertEqual(installer.edit_command_line(text, uenv=True)[0], uenv)
+        with self.assertRaises(ValueError):
+            installer.edit_command_line("console=tty1 quiet\n", add="root")       # no root=: left alone
 
 
 if __name__ == "__main__":

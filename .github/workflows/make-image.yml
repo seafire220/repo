@@ -35,6 +35,11 @@ on:
         required: false
         default: false
         type: boolean
+      system_update:
+        description: "Also make a whole-system update from it (unsigned, under Artifacts): for devices already sold, when an ordinary update cannot reach what must change (docs/32-updates.md). Not with the touch edition: one serves both"
+        required: false
+        default: false
+        type: boolean
       release:
         description: "The GitHub release: a draft to check first, published at once, or none (Artifacts only)"
         required: true
@@ -81,7 +86,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q mtools xz-utils file
+          sudo apt-get install -y -q mtools xz-utils file cpio zstd
           if command -v rustup >/dev/null; then
             rustup toolchain install stable --profile minimal
             rustup default stable
@@ -125,6 +130,29 @@ jobs:
           # Also copies out its package list, for the source-code job.
           sudo ./device/check-image.sh "$RUNNER_TEMP/$STEM.img" --packages "$RUNNER_TEMP/packages" "${extra[@]}"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/packages"
+
+      - name: Make a whole-system update from it (unsigned)
+        if: inputs.system_update && !inputs.touch
+        env:
+          VERSION: ${{ inputs.version }}
+          STEM: ${{ steps.inputs.outputs.stem }}
+        run: |
+          # Its system partition, packed for devices already sold to put in at their next start (they keep their
+          # own data and settings, and go back to their old system if this one does not start). Sign it on your
+          # computer: python3 device/release.py sign companion-VERSION-system.unsigned.update --notes "..."
+          sudo python3 device/release.py build-system --image "$RUNNER_TEMP/$STEM.img" --version "$VERSION" \
+              --unsigned --out "$RUNNER_TEMP/system-update"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/system-update"
+          echo "### Whole-system update $VERSION (unsigned): under this run's Artifacts; sign it on your computer" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.system_update && !inputs.touch
+        with:
+          name: companion-${{ inputs.version }}-system-unsigned
+          path: ${{ runner.temp }}/system-update/*.unsigned.update
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Compress it
         env:

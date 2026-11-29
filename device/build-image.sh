@@ -151,6 +151,15 @@ chroot "$ROOT" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8
     /tmp/companion-src/device/install.sh --image --stage-binary /tmp/companion-src/stage-binary ${VERSION:+--version "$VERSION"} \
     "${EDITION[@]}"
 
+say "The start-up system, made again with its part of whole-system updates"
+# install.sh made it inside the image, where the boot partition is not mounted: Raspberry Pi OS's hook left
+# it in the system's /boot/firmware folder. It goes onto the boot partition below (mtools).
+mkdir -p "$WORK/boot-files"
+for f in "$ROOT"/boot/firmware/initramfs*; do
+    [ -f "$f" ] && mv "$f" "$WORK/boot-files/"
+done
+ls "$WORK"/boot-files/initramfs* >/dev/null 2>&1 || { echo "the start-up system was not made" >&2; exit 1; }
+
 say "Tidying up"
 rm -rf "$SRC"
 if [ "$HTTPS_SOURCES" = 1 ]; then
@@ -243,6 +252,9 @@ fi
 
 say "Boot settings"
 BOOT="$OUT@@$BOOT_START"
+for f in "$WORK"/boot-files/*; do
+    mcopy -o -i "$BOOT" "$f" "::$(basename "$f")"
+done
 mtype -i "$BOOT" ::config.txt > "$WORK/config.txt"
 if ! grep -q "Character device" "$WORK/config.txt"; then
     printf '\n' >> "$WORK/config.txt"

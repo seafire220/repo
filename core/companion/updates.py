@@ -6,6 +6,12 @@ owner's Ed25519 signature of the manifest) and `payload.tar.gz` (the new softwar
 the payload's SHA-256, so a signed manifest vouches for the whole update. The public half of the key is
 part of the device's software (`share/update-key.pem`); the private half never leaves the owner.
 
+A whole-system update (`companion-<version>-system.update`, manifest kind "system") holds `system.tar.xz`, a
+complete system partition, in place of the payload; the installer puts it in at the next start, keeping
+the device's data and own files, and goes back to the old system if the new one does not start. Its
+latest.json says "kind": "system"; it can be up to 2 GB, so there must be room for it twice over (the
+download, and a copy of the system as it is).
+
 Each kind of device has its own updates: `share/update.json` names where they are published and which
 product they are for ("companion", the Raspberry Pi device, when it does not say; "companion-tvbox" on a TV
 box, whose updates come from their own repository). An update for the other kind is refused.
@@ -32,6 +38,8 @@ APP = os.environ.get("COMPANION_APP", "/opt/companion")
 PRODUCT = "companion"                 # the Raspberry Pi device's updates; a TV box's are PRODUCTS' other one
 PRODUCTS = {"companion": "the Raspberry Pi device", "companion-tvbox": "a TV box"}
 MAX_UPDATE = 700 * 1024 * 1024        # bytes in one update file
+MAX_SYSTEM_UPDATE = 2 * 1024 * 1024 * 1024   # a whole-system update (one file in a GitHub release)
+ROOM_MARGIN = 256 * 1024 * 1024       # left free on the card after a download
 MAX_MANIFEST = 64 * 1024
 CHECK_TIMEOUT = 20
 DOWNLOAD_TIMEOUT = 30 * 60
@@ -104,15 +112,15 @@ def verify_signature(data, signature, key_path):
 
 
 def read_update(path, key_path, installed=None, product=PRODUCT):
-    """Check an update file: its manifest signed by the key, its payload the one the manifest names, for
-    this kind of device (`product`) and newer than what is installed. Returns the manifest. Raises
-    UpdateError saying why."""
+    """Check an update file: its manifest signed by the key, its contents the ones the manifest names, for
+    this kind of device (`product`) and newer than what is installed. Returns the manifest (with "kind":
+    "system" for a whole-system update). Raises UpdateError saying why."""
     installed = installed or current_version()
     try:
         size = os.path.getsize(path)
     except OSError:
         raise UpdateError("the update file is missing")
-    if size > MAX_UPDATE:
+    if size > MAX_SYSTEM_UPDATE:
         raise UpdateError("the update file is too large")
     try:
         archive = tarfile.open(path, "r:")
@@ -121,11 +129,15 @@ def read_update(path, key_path, installed=None, product=PRODUCT):
     with archive:
         members = {}
         for info in archive.getmembers():
-            if info.name not in ("manifest.json", "manifest.sig", "payload.tar.gz") or not info.isfile():
+            if info.name not in ("manifest.json", "manifest.sig", "payload.tar.gz", "system.tar.xz") or not info.isfile():
                 raise UpdateError("the update file holds something it should not (%s)" % info.name)
             members[info.name] = info
-        if set(members) != {"manifest.json", "manifest.sig", "payload.tar.gz"}:
+        system = "system.tar.xz" in members
+        contents = "system.tar.xz" if system else "payload.tar.gz"
+        if set(members) != {"manifest.json", "manifest.sig", contents}:
             raise UpdateError("the update file is incomplete")
+        if not system and size > MAX_UPDATE:
+            raise UpdateError("the update file is too large")
         if members["manifest.json"].size > MAX_MANIFEST or members["manifest.sig"].size > 1024:
             raise UpdateError("the update file is not laid out as an update")
         manifest_bytes = archive.extractfile(members["manifest.json"]).read()
@@ -138,6 +150,8 @@ def read_update(path, key_path, installed=None, product=PRODUCT):
             raise UpdateError("the update's description cannot be read")
         if not isinstance(manifest, dict) or manifest.get("format") != 1:
             raise UpdateError("the update is not for this device")
+        if (manifest.get("kind") == "system") != system:
+            raise UpdateError("the update is not laid out as its description says; it was refused")
         if manifest.get("product") != product:
             other = PRODUCTS.get(manifest.get("product"))
             raise UpdateError("the update is for %s, not this device" % other if other else
@@ -148,12 +162,35 @@ def read_update(path, key_path, installed=None, product=PRODUCT):
         if manifest.get("min_version") and newer(manifest["min_version"], installed):
             raise UpdateError("this update needs version %s or later installed first" % manifest["min_version"])
         digest = hashlib.sha256()
-        payload = archive.extractfile(members["payload.tar.gz"])
+        payload = archive.extractfile(members[contents])
         for chunk in iter(lambda: payload.read(1024 * 1024), b""):
             digest.update(chunk)
-        if digest.hexdigest() != manifest.get("payload_sha256"):
+        if digest.hexdigest() != manifest.get("system_sha256" if system else "payload_sha256"):
             raise UpdateError("the update's contents do not match its signed description; it was refused")
+    if system:
+        manifest["kind"] = "system"
     return manifest
+
+
+def free_space(folder):
+    """Bytes free where `folder` is (what root may use: the installer works as root)."""
+    try:
+        st = os.statvfs(folder)
+        return st.f_bfree * st.f_frsize
+    except OSError:
+        return 0
+
+
+def room_for(kind, size, folder):
+    """Raises UpdateError if the card has no room to download an update of `size` bytes (a whole-system update
+    needs as much again for the copy of the system kept while it goes in)."""
+    if not size:
+        return
+    needed = size * (2 if kind == "system" else 1) + ROOM_MARGIN
+    free = free_space(folder)
+    if free < needed:
+        raise UpdateError("there is not enough room on the card for this update (about %d MB more is needed)" % (
+            (needed - free) // 1000000 + 1))
 
 
 class Updates:
@@ -199,7 +236,9 @@ class Updates:
             found = None
         where = channel(self.app)
         return {"version": current_version(), "can_update": bool(where["key"]), "online": bool(where["url"] and where["key"]),
-                "checked": state.get("checked"), "found": found, "ready": ready and {k: ready[k] for k in ("version", "notes")},
+                "checked": state.get("checked"), "found": found,
+                "ready": ready and {k: ready.get(k, "software" if k == "kind" else None)
+                                    for k in ("version", "notes", "kind", "size")},
                 "error": state.get("error"), "installer": self.installer_status(),
                 "previous": os.path.islink(os.path.join(self.app, "previous"))}
 
@@ -238,14 +277,19 @@ class Updates:
         if newer(version, current_version()):
             found = {"version": version, "url": urllib.parse.urljoin(where["url"], url),
                      "sha256": str(latest.get("sha256", "")), "size": int(latest.get("size") or 0),
-                     "notes": str(latest.get("notes", ""))[:2000]}
+                     "notes": str(latest.get("notes", ""))[:2000],
+                     "kind": "system" if latest.get("kind") == "system" else "software"}
         self._save(checked=int(time.time()), found=found, error=None)
         return found
 
     async def download(self, found, session=None):
         """Fetch a found update and check it. Returns its manifest; it is then ready to install."""
-        if found.get("size") and found["size"] > MAX_UPDATE:
+        kind = found.get("kind", "software")
+        limit = MAX_SYSTEM_UPDATE if kind == "system" else MAX_UPDATE
+        if found.get("size") and found["size"] > limit:
             raise UpdateError("the update is too large")
+        room_for(kind, found.get("size"), self.folder)
+        import asyncio
         import aiohttp
         part = os.path.join(self.folder, "download.part")
         own = session is None
@@ -258,7 +302,7 @@ class Updates:
                 with open(part, "wb") as f:
                     async for chunk in r.content.iter_chunked(256 * 1024):
                         size += len(chunk)
-                        if size > MAX_UPDATE:
+                        if size > limit:
                             raise UpdateError("the update is too large")
                         digest.update(chunk)
                         f.write(chunk)
@@ -274,7 +318,8 @@ class Updates:
         if found.get("sha256") and digest.hexdigest() != found["sha256"]:
             _remove(part)
             raise UpdateError("the downloaded update is damaged")
-        return self.accept(part)
+        # Checking a large update reads all of it: done aside, so the character keeps going meanwhile.
+        return await asyncio.to_thread(self.accept, part)
 
     def accept(self, path):
         """Check an update file (downloaded, or uploaded by the owner) and keep it, ready to install.
@@ -286,13 +331,15 @@ class Updates:
             _remove(path)
             self._save(error=str(error))
             raise
-        target = os.path.join(self.folder, "companion-%s.update" % re.sub(r"[^0-9A-Za-z.\-]", "", manifest["version"]))
+        kind = manifest.get("kind", "software")
+        target = os.path.join(self.folder, "companion-%s%s.update" % (
+            re.sub(r"[^0-9A-Za-z.\-]", "", manifest["version"]), "-system" if kind == "system" else ""))
         for name in os.listdir(self.folder):                   # one waiting update at a time
             if name.endswith(".update") and os.path.join(self.folder, name) != target:
                 _remove(os.path.join(self.folder, name))
         os.replace(path, target)
-        self._save(ready={"path": target, "version": manifest["version"], "notes": str(manifest.get("notes", ""))[:2000]},
-                   error=None)
+        self._save(ready={"path": target, "version": manifest["version"], "notes": str(manifest.get("notes", ""))[:2000],
+                          "kind": kind, "size": os.path.getsize(target)}, error=None)
         return manifest
 
     # ----- asking the installer
