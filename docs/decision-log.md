@@ -1303,6 +1303,12 @@ rejected. Settled entries are not reopened without new evidence.
   from `main`'s, which is what a merge (or a push) of workflow changes during a build caused on 2026-11-29. Made at
   the start, the release no longer depends on when merges happen. Publishing at once (the rarely used mode) can
   still be refused at the end; the draft then has everything and the owner publishes it by hand.
+- Checked on GitHub (2026-12-05), with a one-off workflow that made a draft at its start, waited for a change to
+  the workflows to reach `main` (once through a branch with its own Tests run, merged mid-check), then carried on.
+  A release made only then was refused ("Resource not accessible by integration"), as on 2026-11-29. The draft
+  made at the start took a file and both kinds of notes, and kept its tag. The first run found that an edit
+  leaving out the tag takes a draft's tag away ("untagged-..."), so `release-draft.sh` sends the tag with the
+  notes, as `gh release edit` does, and the stand-in GitHub in the tests does the same.
 - Rejected: a check that blocks merges while builds run (merges should not have to wait on builds); test builds
   published to a separate "test" update repository (one more repository to look after, for a device that can take
   a file from its settings page anyway).
