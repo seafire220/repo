@@ -459,11 +459,17 @@ class Desk:
         if not VERSION.match(version or ""):
             raise DeskError("a version is numbers with dots, such as 2026.12.5")
         repositories = self.repositories()
+        images = self.images(fresh=True)
         for kind in kinds:
             items = self.releases(repositories[kind], fresh=True)
             current = self.offered_version(kind)
             if current and not newer(version, current):
                 raise DeskError("%s already have %s: the version must be newer than that" % (LABELS[kind], current))
+            made = max((image["version"] for image in images.get(kind, []) if version_key(image["version"])),
+                       key=version_key, default=None)
+            if made and not newer(version, made):
+                raise DeskError("%s are made from card image %s: the version must be newer than that, or devices made "
+                                "from it would never take it" % (LABELS[kind], made))
             if any(i["version"] == version for i in items):
                 raise DeskError("%s already have a release (or a draft) of %s: choose another version" % (
                     LABELS[kind], version))

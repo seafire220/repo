@@ -306,6 +306,19 @@ class DeskTest(unittest.TestCase):
                                 "os_image": {"pi": "device-image-2026.11.29"}})
         self.assertIn("inputs[os_image]=device-image-2026.11.29", self.github.calls("api", "-X", "POST")[-1])
 
+    def test_an_update_must_be_newer_than_the_card_image_devices_are_made_from(self):
+        state = self.github.load()
+        state["releases"].setdefault(PROJECT, []).insert(0, {
+            "id": 9, "tag_name": "device-image-2026.12.7", "draft": False, "name": "Device image 2026.12.7", "body": "",
+            "assets": [], "published_at": "2026-12-05T10:00:00Z"})
+        self.github.save(state)
+        for version in ("2026.12.7", "2026.12.6"):
+            with self.assertRaisesRegex(self.module.DeskError, "made from card image 2026.12.7"):
+                self.desk.start_update({"kinds": ["pi"], "version": version})
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.7.1"})
+        self.desk.start_update({"kinds": ["tvbox"], "version": "2026.12.7"})      # TV boxes have no such image
+        self.assertEqual(len(self.github.calls("api", "-X", "POST")), 2)
+
     def test_a_draft_first_then_published_or_deleted(self):
         self.unsigned("2026.12.5")
         self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})

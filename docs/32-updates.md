@@ -165,7 +165,8 @@ only updates signed by your key and made for its own kind.
 
 It signs with your key, which never leaves your computer, and answers only the browser it opened. It says if
 `gh` is missing or not signed in, if the key is not the project's, and if this copy of the project is behind
-GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take, and never
+GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take (one not newer
+than what they have, or than the newest card image of their kind, which devices are made from), and never
 releases one older than what they have. Close it with **Close the desk** (or by closing its window).
 
 **The first time on a laptop** (a Mac): open Terminal (Applications, Utilities, Terminal), paste this line, and
