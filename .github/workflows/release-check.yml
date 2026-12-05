@@ -1,0 +1,85 @@
+# A one-off check, removed again as soon as it has run (docs/32-updates.md, "Merges while a card image builds").
+# It checks that a card-image build's release, made as a draft when the build starts (device/release-draft.sh),
+# still takes the build's files and notes after a change to the build workflows reaches main. It also checks that
+# a release made only then, as builds did before, is refused. It makes no image, and takes away the drafts it makes.
+name: Check image releases survive a merge
+run-name: Check that a card-image release survives a merge of workflow changes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: release-check-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Make the draft at the start, as a card-image build does
+        run: device/release-draft.sh start "$TAG" "Release check (to be deleted)"
+
+      - name: Wait for a change to the build workflows on main
+        run: |
+          for i in $(seq 1 90); do
+            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            if [ "$head" != "$GITHUB_SHA" ] && gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" \
+                --jq '.files[].filename' | grep -q '^\.github/workflows/'; then
+              echo "::notice::main is now $head, with changed workflows."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::No change to the workflows reached main in 30 minutes."
+          exit 1
+
+      - name: The old way, a release made only now, is refused
+        run: |
+          if gh release create "$TAG-old" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "x" \
+              --title "Release check, old way (to be deleted)" --draft --latest=false 2> err.txt; then
+            echo "::warning::Old way: GitHub allowed a release made only now, so this check did not reproduce the problem."
+          else
+            echo "::notice::Old way: refused, as before ($(tr '\n' ' ' < err.txt))"
+          fi
+
+      - name: The new way, files and notes added to the draft made at the start, works
+        run: |
+          echo "A check" > check.txt
+          echo "The notes" > notes.md
+          if ! gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber check.txt 2> err.txt; then
+            echo "::error::New way: adding a file was refused ($(tr '\n' ' ' < err.txt))"
+            exit 1
+          fi
+          if ! device/release-draft.sh notes "$TAG" notes.md 2> err.txt; then
+            echo "::error::New way: setting the notes was refused ($(tr '\n' ' ' < err.txt))"
+            exit 1
+          fi
+          got="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.body) / \(.assets | length) file\"")"
+          if [ "$got" != "The notes / 1 file" ]; then
+            echo "::error::New way: the draft has \"$got\""
+            exit 1
+          fi
+          echo "::notice::New way: the file and the notes went on the draft made at the start."
+
+      - name: Take the check's drafts away
+        if: always()
+        run: |
+          for t in "$TAG" "$TAG-old"; do
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$t\") | .id"); do
+              if gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" >/dev/null; then
+                echo "::notice::Took away the draft $t."
+              else
+                echo "::warning::Could not take away the draft $t: delete it on GitHub."
+              fi
+            done
+          done
