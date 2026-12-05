@@ -166,13 +166,121 @@ class NoTouchTest(TouchCase):
         self.assertEqual(self.sent("touch_config"), [])
         self.assertEqual(self.sent("touch_capture"), [])
         self.assertFalse(any(o["slot"].startswith("touch") for o in self.sent("overlay")))
-        self.assertIsNone(self.device.status()["touch"])
+        status = self.device.status()["touch"]
+        self.assertEqual((status["on"], status["edition"]), (False, False), "the settings page still offers the switch")
+        self.assertIn("screen", status)
         # Touch events (a stage told otherwise) change nothing.
         self.device._stage_event({"event": "touch", "kind": "pet", "zone": "head"})
         self.device._stage_event({"event": "ui_touch", "phase": "tap", "target": "pill", "x": 0.5, "y": 0.95})
         self.assertFalse(os.path.exists(self.device.characters.file("aria", "touch-stats.json")))
         # Its settings still take a touch section (one settings file for every device).
         self.device.store.update_settings({"touch": {"sounds": False}})
+
+
+    async def test_the_owner_can_turn_touch_on_for_a_device_made_without_it(self):
+        """A touch screen whose card lost its setting (or was made without it): put right on the settings page,
+        at once, and kept with the device's own data."""
+        old = self.device.store.settings()
+        new = self.device.store.update_settings({"touch": {"enabled": True}})
+        self.device.settings_changed(old, new)
+        self.assertIsNotNone(self.device.touch)
+        self.assertTrue(self.sent("touch_config")[-1]["enabled"], "the running screen program is told at once")
+        self.assertTrue(self.overlay("touch-pill")["image"])
+        status = self.device.status()["touch"]
+        self.assertEqual((status["on"], status["edition"], status["ready"]), (True, False, True))
+        old, new = new, self.device.store.update_settings({"touch": {"enabled": False}})
+        self.device.settings_changed(old, new)
+        self.assertFalse(self.sent("touch_config")[-1]["enabled"])
+        self.assertIsNone(self.overlay("touch-pill")["image"])
+
+
+class OwnersChoiceTest(unittest.IsolatedAsyncioTestCase):
+    """The owner's choice is kept with the device's data and wins over how the card was made, either way."""
+
+    async def device_with(self, edition, enabled):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        from companion.store import Store
+        Store(os.path.join(self.dir.name, "config")).update_settings({"touch": {"enabled": enabled}})
+        stage = FakeStage()
+        device = Device(self.dir.name, speaker=Speaker(command=None, realtime=False), stage=stage,
+                        provider_factory=lambda which, d: None, wifi=FakeWiFi(), touch=edition)
+        device._stage_event({"event": "ready", "width": 720, "height": 1280})
+        return device, [c["touch_config"] for c in stage.commands if isinstance(c, dict) and "touch_config" in c]
+
+    async def test_a_touch_card_with_touch_turned_off_starts_with_it_off(self):
+        device, configs = await self.device_with(True, False)
+        self.assertFalse(device.touch.on())
+        self.assertFalse(configs[-1]["enabled"])
+
+    async def test_a_card_without_touch_with_touch_turned_on_starts_with_it_on(self):
+        device, configs = await self.device_with(False, True)
+        self.assertIsNotNone(device.touch)
+        self.assertTrue(device.touch.on())
+        self.assertTrue(configs[-1]["enabled"])
+
+
+class TouchScreenFoundTest(unittest.TestCase):
+    """Whether a touch screen is connected, for the settings page's warnings: udev's word, or the input device's
+    own description where udev keeps none."""
+
+    def setUp(self):
+        import companion.touch as touch
+        self.touch = touch
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.saved = (touch.INPUT, touch.UDEV_DATA, touch._found)
+        touch.INPUT = os.path.join(self.dir.name, "input")
+        touch.UDEV_DATA = os.path.join(self.dir.name, "udev")
+        os.makedirs(touch.UDEV_DATA)
+
+    def tearDown(self):
+        self.touch.INPUT, self.touch.UDEV_DATA, self.touch._found = self.saved
+
+    def event(self, n, udev=None, direct=False, absolute="0", keys="0"):
+        """An input device as sysfs shows it (bitmaps as 64-bit words, the highest first)."""
+        folder = os.path.join(self.touch.INPUT, "event%d" % n)
+        os.makedirs(os.path.join(folder, "device", "capabilities"))
+        with open(os.path.join(folder, "dev"), "w") as f:
+            f.write("13:%d\n" % (64 + n))
+        with open(os.path.join(folder, "device", "properties"), "w") as f:
+            f.write("2\n" if direct else "0\n")
+        for name, bits in (("abs", absolute), ("key", keys)):
+            with open(os.path.join(folder, "device", "capabilities", name), "w") as f:
+                f.write(bits + "\n")
+        if udev is not None:
+            with open(os.path.join(self.touch.UDEV_DATA, "c13:%d" % (64 + n)), "w") as f:
+                f.write("E:ID_INPUT=1\n" + ("E:ID_INPUT_TOUCHSCREEN=1\n" if udev else "E:ID_INPUT_MOUSE=1\n"))
+
+    def found(self):
+        self.touch._found = (0.0, None)
+        return self.touch.touch_screen_found(now=1000.0)
+
+    def test_nothing_to_look_at_cannot_tell(self):
+        self.assertIsNone(self.found())
+
+    def test_udevs_word_counts_first(self):
+        self.event(0, udev=False, direct=True, absolute="60000000000000")       # says a mouse: believed
+        self.assertFalse(self.found())
+        self.event(1, udev=True)
+        self.assertTrue(self.found())
+
+    def test_without_udev_a_screen_that_reports_where_it_is_touched(self):
+        self.event(0, absolute="3", keys="10000 0 0 0 0 0")                    # a mouse pad: not the screen
+        self.assertFalse(self.found())
+        self.event(1, direct=True, absolute="60000000000000")                   # multi-touch on the screen itself
+        self.assertTrue(self.found())
+
+    def test_a_single_touch_panel_on_the_screen(self):
+        # ABS_X and ABS_Y, and BTN_TOUCH (key 0x14a: bit 10 of the sixth word up).
+        self.event(0, direct=True, absolute="3", keys="400 0 0 0 0 0")
+        self.assertTrue(self.found())
+
+    def test_looked_at_again_after_half_a_minute(self):
+        self.assertIsNone(self.found())
+        self.event(0, udev=True)
+        self.assertIsNone(self.touch.touch_screen_found(now=1010.0), "kept for a while")
+        self.assertTrue(self.touch.touch_screen_found(now=1031.0))
 
 
 class ControlsTest(TouchCase):
@@ -483,8 +591,10 @@ class SettingsTest(unittest.TestCase):
             store = Store(d)
             store.update_settings({"touch": {"sounds": False, "reaction_cooldown": 60, "rotation": 180}})
             touch = store.settings()["touch"]
-            self.assertEqual((touch["sounds"], touch["reaction_cooldown"], touch["rotation"], touch["enabled"]),
-                             (False, 60, 180, True))
+            self.assertEqual((touch["sounds"], touch["reaction_cooldown"], touch["rotation"], touch.get("enabled")),
+                             (False, 60, 180, None), "on or off: not chosen until the owner chooses")
+            store.update_settings({"touch": {"enabled": False}})
+            self.assertIs(store.settings()["touch"]["enabled"], False, "and kept once chosen")
             for bad in ({"enabled": "yes"}, {"reaction_cooldown": 2}, {"auto_hide": 90}, {"rotation": 45},
                         {"rotation": True}, {"effects": 1}):
                 with self.assertRaises(ValueError, msg=bad):

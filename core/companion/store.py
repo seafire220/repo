@@ -58,7 +58,9 @@ DEFAULT_SETTINGS = {
     # touch on, the character reacting to touch, a few spoken words now and then (at most every
     # `reaction_cooldown` seconds), effects where the screen is touched, short sounds, how long the dock stays
     # open untouched (seconds), and a touch panel's turn against its screen (degrees; 0 for nearly all).
-    "touch": {"enabled": True, "character_touch": True, "spoken_reactions": True, "reaction_cooldown": 25,
+    # Touch: "enabled" is set only once the owner turns touch on or off; until then it is as the card was made
+    # (touch.wanted).
+    "touch": {"character_touch": True, "spoken_reactions": True, "reaction_cooldown": 25,
               "effects": True, "sounds": True, "auto_hide": 8, "rotation": 0},
     # Moving the character live with a phone (docs/26-animation-director.md, "Live from a phone"). The live
     # camera in a phone's browser needs the device's own HTTPS, which phones warn about once, so it is off

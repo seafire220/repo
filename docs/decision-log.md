@@ -1338,3 +1338,20 @@ rejected. Settled entries are not reopened without new evidence.
 - Rejected: a one-off step for each removed or new service (easy to forget, and steps run before the new
   files are in place); keeping a record on the device of what was installed (each version's own list also
   serves going back, and travels with the version).
+
+## D-084 — Touch: the owner's switch on every device wins over how the card was made
+
+- Date: 2026-12-05
+- Decision: every device's settings page shows the **Touch screen** section with **Touch on**. Until the owner
+  uses it, touch is as the card was made (`COMPANION_TOUCH=on` in `/etc/default/companion`); once they do, their
+  choice (`touch.enabled`, kept with the device's own data, which updates never touch) wins in both directions,
+  at once, with no restart. The section says how the card was made and whether a touch screen is connected (udev's
+  `ID_INPUT_TOUCHSCREEN`, or an input device that is the screen itself and reports where it is touched), and warns
+  when the switch and the screen disagree. The settings no longer default `touch.enabled` to on.
+- Why: the edition was one line in a system file that the owner cannot reach (read-only on a Pi with power-cut
+  protection), and the settings page hid touch on a device without the line. So a touch device that lost the
+  line, or a device without a touch screen that gained it, could not be put right by its owner; and an owner who
+  wants touch off for a while needs a switch that stays.
+- Rejected: turning touch on or off by itself from what is connected (a panel a detection misses would lose touch
+  without the owner choosing; the warning gives the owner the choice instead); a second "edition" setting beside
+  Touch on (one switch is clearer).

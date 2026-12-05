@@ -140,6 +140,11 @@ A device with a touch screen (the *touch edition*, `39-touch-edition.md`) can be
 
 Without a touch screen none of this shows, and the device works as described everywhere else in this guide.
 
+**Turning touch on or off.** On the settings page, **Device → Touch screen → Touch on**, then **Save**: off for a
+while (it stays off until you tick it again), or on, if your device has a touch screen but touch is off. The
+section says whether a touch screen is connected, and warns you if touch is off with one connected, or on without
+one. Your choice is kept through updates.
+
 ## Characters
 
 Your characters are on the **Characters** tab. Choose one to put it on the

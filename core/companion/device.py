@@ -26,7 +26,8 @@ from .overlays import CAPTION, CLOCK, HEARD, HINT, Overlays
 from .providers import ProviderError
 from .stage_link import StageLink
 from .store import Store, redact, write_atomic
-from .touch import Touch, edition_from_environment
+from .touch import Touch, edition_from_environment, touch_screen_found
+from .touch import wanted as touch_wanted
 
 log = logging.getLogger("companion")
 
@@ -173,9 +174,13 @@ class Device:
         self._wake_session = False          # listening because of the wake word (follow-ups, then stop)
         self._strip_wake = False            # the next utterance starts with the wake words
         self.screen_by_hand = False         # put to sleep from the touch screen: it stays so until someone is there
-        # The touch edition (docs/39-touch-edition.md): None on a device without a touch screen. `touch` True or
-        # False says which this is; None, the environment does (COMPANION_TOUCH).
-        self.touch = Touch(self) if (edition_from_environment() if touch is None else touch) else None
+        # Touch (docs/39-touch-edition.md): None while touch is off on a device whose card was made without it.
+        # `touch` True or False says how the card was made; None, the environment does (COMPANION_TOUCH). The
+        # owner's choice on the settings page wins either way (touch.wanted).
+        self.touch_edition = edition_from_environment() if touch is None else bool(touch)
+        self.touch = None
+        if self.touch_edition or touch_wanted(self.store.settings(), self.touch_edition):
+            self.touch = Touch(self, self.touch_edition)
 
     # ----- events for the console
     def emit(self, kind, data=None):
@@ -1310,6 +1315,12 @@ class Device:
             self.show_background()
         if self.touch is not None:
             self.touch.settings_changed(old, new)
+        elif touch_wanted(new, self.touch_edition):
+            # Touch turned on, on a device whose card was made without it: on at once (a stage already running
+            # is told as one that has just started would be).
+            self.touch = Touch(self, self.touch_edition)
+            if self.stage_ready_at:
+                self.touch.stage_event({"event": "ready"})
 
     # ----- timers and alarms
     def action(self, action):
@@ -1626,9 +1637,10 @@ class Device:
                           "ready": self._wake is not None, "error": self.wake_error},
             # timedatectl needs systemd running (true on the device, not in every test machine)
             "can_set_timezone": shutil.which("timedatectl") is not None and os.path.isdir("/run/systemd/system"),
-            # The touch edition's state (None on a device without a touch screen: the settings page then shows
-            # no touch settings).
-            "touch": self.touch.status() if self.touch is not None else None,
+            # Touch, on every device: on or off, how the card was made, and whether a touch screen is connected
+            # (None: cannot tell), for the settings page's switch and its warnings.
+            "touch": dict(self.touch.status() if self.touch is not None else {"on": False, "ready": False},
+                          edition=self.touch_edition, screen=touch_screen_found()),
         }
 
     def start(self):

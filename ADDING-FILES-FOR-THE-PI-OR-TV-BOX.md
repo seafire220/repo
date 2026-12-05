@@ -122,8 +122,10 @@ Touch and non-touch are not different software. The touch edition is one line in
 `COMPANION_TOUCH=on`, written when a touch card image is made.
 - Both editions take the same updates, from the same update repository.
 - Updates never change the settings file, so a touch device stays one.
-- Something only for touch screens checks that setting, as the on-screen controls do. There is no touch list,
-  folder or repository.
+- The owner's **Touch on** switch on the settings page (every device has it) is kept with the device's data and
+  wins over that line either way, so a device whose line is wrong is put right there.
+- Something only for touch screens checks whether touch is on (`Touch.on()` in the core), as the on-screen
+  controls do. There is no touch list, folder or repository.
 
 The editions differ only as card images: each version has two image files, one of them `-touch`.
 

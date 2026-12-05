@@ -15,9 +15,18 @@ a touch screen, on the Raspberry Pi and on a TV box alike. So there are four kin
 
 Every image carries the same software (touch included). What makes a touch edition is one line in the device's own
 settings file, `COMPANION_TOUCH=on` in `/etc/default/companion`, which the touch images have and the others do not.
-Without it the device never turns touch on: no controls are drawn, a finger (if the screen happens to have touch)
-does nothing, and the settings page shows no touch section. Updates are the same for both editions (one update per
-kind of computer), and keep the line, which belongs to the device, not to the software.
+Without it, touch starts off: no controls are drawn and a finger (if the screen happens to have touch) does
+nothing. Updates are the same for both editions (one update per kind of computer), and keep the line, which
+belongs to the device, not to the software.
+
+**The owner's switch wins, either way.** Every device's settings page has the **Touch screen** section with **Touch
+on** (*Device* tab). Until the owner uses it, touch is as the card was made; once they do, their choice is kept
+with the device's own data (which updates never touch) and wins over the line, in both directions. So a touch
+device that lost the line, or one without a touch screen that gained it by some mistake, is put right there,
+at once, with no restart, and a touch owner can turn touch off for a while. The section also says how the card
+was made and whether a touch screen is connected (udev's word on its input devices, or what an input device
+says of itself), and warns when they disagree: *a touch screen is connected, but touch is off*, or *touch is on,
+but no touch screen was found*.
 
 The earlier touch work in Gemini's fork (`seafire220/project-with-touchscreen`) was the starting point: its touch
 gestures, effects, controls and tests are adapted here, not merged, and checked against every kind of character.
@@ -35,7 +44,8 @@ Its Bluetooth (not a touch feature) and its separate night mode are left out; no
 - **An installed device:** `sudo ./device/install.sh --touch` (or `tvbox/install.sh --touch`) makes it a touch
   edition; running the installer again without it leaves it one. To make it an ordinary one again, delete the
   `COMPANION_TOUCH=on` line from `/etc/default/companion`. (On a Pi with power-cut protection the system is
-  read-only: this is for the maker, not the buyer.)
+  read-only: this is for the maker. The buyer, or anyone fixing one, uses **Touch on** on the settings page,
+  which wins over the line.)
 - **Trying it on a computer:** `COMPANION_TOUCH=on` before `device/try-on-a-computer.sh` (35-try-on-a-computer.md);
   the mouse is a finger while its left button is down.
 
@@ -109,10 +119,11 @@ beside them. Each place to touch is taken from where it was drawn (a test checks
 
 ### Settings
 
-On a touch edition the settings page's *Device* tab has a **Touch screen** section: touch on or off; the character
-reacting; spoken reactions and the least time between them; effects; sounds; how long the dock stays open; and,
-only for a touch panel mounted turned against its screen, its turn (nearly every screen needs nothing: the
-compositor turns touches with the picture). Without touch the section does not show.
+Every device's settings page has a **Touch screen** section on its *Device* tab: touch on or off (with how the card
+was made, whether a touch screen is connected, and a warning when they disagree: above); and, while touch is on,
+the character reacting; spoken reactions and the least time between them; effects; sounds; how long the dock
+stays open; and, only for a touch panel mounted turned against its screen, its turn (nearly every screen needs
+nothing: the compositor turns touches with the picture).
 
 ## How it works
 
@@ -171,10 +182,14 @@ Notes:
   the head's 47–89% (it takes in the hair, so some background beside it is expected). The close-up brought the
   head 1.2 to 4 times nearer; on the characters already drawn close it has least room to go. Two avatars again in
   full-body animation (`--stage-option=--vrm-animation --stage-option=full`): all 19 too, every reaction played.
-- **Core:** `core/tests/test_touch.py` (31): only a touch edition turns touch on; every control; reactions and their
-  limits; closeness; treats; pinching for 2D and 3D; the next character; the night screen, alarms and captions with
-  touch; settings; and every place to touch where it was drawn, on seven screen sizes.
-- **The settings page:** its touch section shows on a touch edition only, and saves.
+- **Core:** `core/tests/test_touch.py` (39): a card made without touch starts with it off; the owner's switch wins
+  either way, at start and at once (no restart); a touch screen found from udev or from the input device itself;
+  every control; reactions and their limits; closeness; treats; pinching for 2D and 3D; the next character; the
+  night screen, alarms and captions with touch; settings; and every place to touch where it was drawn, on seven
+  screen sizes.
+- **The settings page:** its touch section shows on every device, warns when the switch and the screen disagree,
+  and saves (checked in a browser on two stand-in devices: a card without touch with a touch screen, and a touch
+  card without one).
 
 What the first run on all the characters found, and what changed:
 

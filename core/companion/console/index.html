@@ -578,12 +578,15 @@
       to <input type="number" id="dev-sleep-to" min="0" max="23" step="1"> o'clock while nobody is talking to it (the
       button, its name or an alarm lights it again)</label>
     <label id="dev-brightness-row" hidden>Screen brightness <input type="range" id="dev-brightness" min="10" max="100" step="5"></label>
-    <div id="dev-touch" hidden>
+    <div id="dev-touch">
       <h3>Touch screen</h3>
-      <p class="muted">This device has a touch screen. Tap the small bar at the bottom of the screen (or swipe up from
-        the bottom) for its controls; swipe down from the top for timers, and in from the left for things to say.</p>
       <label><input type="checkbox" id="dev-touch-on"> Touch on: the controls on the screen, and the character
         reacting to touch</label>
+      <p class="muted" id="dev-touch-about"></p>
+      <p class="notice" id="dev-touch-warning" hidden></p>
+      <div id="dev-touch-more">
+      <p class="muted">Tap the small bar at the bottom of the screen (or swipe up from the bottom) for its controls;
+        swipe down from the top for timers, and in from the left for things to say.</p>
       <label><input type="checkbox" id="dev-touch-character"> The character reacts to pats on the head, strokes,
         pokes and taps, and its eyes follow your finger</label>
       <label><input type="checkbox" id="dev-touch-speak"> …and now and then says a few words about it (uses the AI
@@ -598,6 +601,7 @@
         <option value="180">upside down</option><option value="270">a quarter turn anticlockwise</option></select>
         (only if touches land in the wrong place)</label>
       <p class="muted" id="dev-touch-bond"></p>
+      </div>
     </div>
     <label><input type="checkbox" id="dev-family"> Family-safe: every reply suitable for children, whatever the
       character's description says</label>

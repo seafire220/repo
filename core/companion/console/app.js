@@ -578,10 +578,13 @@ function setStatus(s) {
   if (s.ringing) showRinging(s.ringing);
   if (s.storage_recovered !== undefined) $("storage-recovered").hidden = !s.storage_recovered;
   if (s.backlight !== undefined) $("dev-brightness-row").hidden = !s.backlight;
-  if (s.touch !== undefined) {
-    // A touch edition: its settings, and how close the character on the screen and its owner have grown.
-    $("dev-touch").hidden = !s.touch;
-    const bond = s.touch && s.touch.bond;
+  if (s.touch) {
+    // Touch, on every device: the switch (as the card was made until the owner chooses), what is connected, and
+    // how close the character on the screen and its owner have grown.
+    state.touch = s.touch;
+    if (!$("dev-touch-on").dataset.changed && !touchChosen()) $("dev-touch-on").checked = !!s.touch.on;
+    showTouch();
+    const bond = s.touch.bond;
     text($("dev-touch-bond"), bond && bond.total !== undefined ? "Patted " + bond.headpats + " times, cheek stroked " +
       bond.cheek_rubs + ", poked " + bond.pokes + ", " + bond.treats + " treats: " + bond.bond.toLowerCase() + "." : "");
   }
@@ -1441,7 +1444,9 @@ async function loadSettings() {
   $("dev-sleep-to").value = screen.sleep_to ?? 7;
   $("dev-brightness").value = screen.brightness ?? 100;
   const touch = s.touch || {};
-  $("dev-touch-on").checked = touch.enabled !== false;
+  $("dev-touch-on").checked = typeof touch.enabled === "boolean" ? touch.enabled : !!(state.touch && state.touch.on);
+  delete $("dev-touch-on").dataset.changed;
+  showTouch();
   $("dev-touch-character").checked = touch.character_touch !== false;
   $("dev-touch-speak").checked = touch.spoken_reactions !== false;
   $("dev-touch-wait").value = touch.reaction_cooldown ?? 25;
@@ -1890,6 +1895,32 @@ $("btn-day-stop").addEventListener("click", stopAlarm);
 $("btn-home-stop").addEventListener("click", stopAlarm);
 
 // ----- device
+function touchChosen() {
+  // Whether the owner has chosen touch on or off (else it is as the card was made).
+  return !!state.settings && typeof (state.settings.touch || {}).enabled === "boolean";
+}
+
+function showTouch() {
+  // What the card was made as, what is connected, and a warning when the switch and the screen disagree.
+  const t = state.touch || {};
+  const on = $("dev-touch-on").checked;
+  $("dev-touch-more").hidden = !on;
+  text($("dev-touch-about"), (t.edition ? "This device was made as the touch edition." :
+    "This device was made without a touch screen: tick Touch on if it has one.") +
+    (t.screen === true ? " A touch screen is connected." : t.screen === false ? " No touch screen was found." : "") +
+    " Your choice here is kept through updates.");
+  const warning = t.screen === true && !on ? "A touch screen is connected, but touch is off: tick Touch on, then " +
+    "Save, to use it." : t.screen === false && on ? "Touch is on, but no touch screen was found: if this device " +
+    "has none, untick Touch on, then Save." : "";
+  $("dev-touch-warning").hidden = !warning;
+  text($("dev-touch-warning"), warning);
+}
+
+$("dev-touch-on").addEventListener("change", () => {
+  $("dev-touch-on").dataset.changed = "1";
+  showTouch();
+});
+
 $("dev-family").addEventListener("change", () => {
   // Turning family-safe mode off asks for the password again (a child may have the page open).
   $("dev-family-pw-row").hidden = $("dev-family").checked || !(state.settings.family_safe || {}).on;

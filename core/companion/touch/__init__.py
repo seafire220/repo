@@ -1,9 +1,12 @@
 """The touch edition (docs/39-touch-edition.md): a device with a touch screen.
 
-Only a touch edition has this switched on (`--touch`, or COMPANION_TOUCH=on in /etc/default/companion,
-which the touch images set): the same software runs every device, and one without a touch screen never
-turns touch on, so it never draws a control or reacts to a finger. On a touch edition the owner can still
-turn touch off on the settings page.
+The same software runs every device. Whether touch is on is the owner's choice on the settings page (Touch
+on), kept with the device's own data, which updates never touch; until the owner chooses, it is as the card
+was made (`--touch`, or COMPANION_TOUCH=on in /etc/default/companion, which the touch images set). So a touch
+device whose card lost the setting, or a device without a touch screen that gained it by mistake, is put
+right on the settings page, which every device shows, and which says when a touch screen is connected but
+touch is off, or touch is on but no touch screen was found. A device with touch off never draws a control
+or reacts to a finger.
 
 The stage finds the fingers and the character's head, face and body (stage/src/touch.rs). Here:
 
@@ -19,6 +22,7 @@ import datetime
 import json
 import logging
 import os
+import struct
 import time
 
 log = logging.getLogger("companion.touch")
@@ -64,18 +68,80 @@ FAILED_QUIET = 600.0                      # seconds without spoken reactions aft
 
 
 def edition_from_environment():
-    """Whether this device is a touch edition: COMPANION_TOUCH=on (the touch images set it)."""
+    """Whether this device's card was made as a touch edition: COMPANION_TOUCH=on (the touch images set it)."""
     return os.environ.get("COMPANION_TOUCH", "").strip().lower() in ("1", "on", "yes", "true")
 
 
-class Touch:
-    """The touch edition's part of the device: given the device (device.py), which calls in here."""
+def wanted(settings, edition):
+    """Whether touch is on: the owner's choice (settings' touch.enabled) once made, else as the card was made."""
+    enabled = (settings.get("touch") or {}).get("enabled")
+    return enabled if isinstance(enabled, bool) else bool(edition)
 
-    def __init__(self, device):
-        # The controls and the sounds are loaded here, so a device without a touch screen (which never makes a
-        # Touch) never loads them.
+
+INPUT = os.environ.get("COMPANION_INPUT_SYSFS", "/sys/class/input")
+UDEV_DATA = os.environ.get("COMPANION_UDEV_DATA", "/run/udev/data")
+INPUT_PROP_DIRECT = 0x02                  # the input device is the screen itself (where it is touched is a place on it)
+ABS_X, ABS_MT_POSITION_X, BTN_TOUCH = 0x00, 0x35, 0x14a
+_found = (0.0, None)
+
+
+def touch_screen_found(now=None):
+    """Whether a touch screen is connected: an input device udev calls one (ID_INPUT_TOUCHSCREEN), or, where udev
+    keeps no record of it, one that is the screen itself and reports where on it a finger is. None when this
+    cannot be told (no input devices to look at: not a device). Looked at again after half a minute at most."""
+    global _found
+    now = time.time() if now is None else now
+    if now - _found[0] < 30.0:
+        return _found[1]
+    try:
+        names = sorted(n for n in os.listdir(INPUT) if n.startswith("event"))
+    except OSError:
+        names = None
+    found = None if names is None else any(_is_touch_screen(os.path.join(INPUT, n)) for n in names)
+    _found = (now, found)
+    return found
+
+
+def _is_touch_screen(event):
+    try:
+        with open(os.path.join(event, "dev")) as f:
+            major, minor = f.read().strip().split(":")
+        with open(os.path.join(UDEV_DATA, "c%s:%s" % (major, minor))) as f:
+            return "E:ID_INPUT_TOUCHSCREEN=1" in f.read().splitlines()      # udev's own answer
+    except (OSError, ValueError):
+        pass
+    device = os.path.join(event, "device")
+    try:
+        with open(os.path.join(device, "properties")) as f:
+            direct = _bits(f.read()) & INPUT_PROP_DIRECT
+        with open(os.path.join(device, "capabilities", "abs")) as f:
+            absolute = _bits(f.read())
+        with open(os.path.join(device, "capabilities", "key")) as f:
+            keys = _bits(f.read())
+    except (OSError, ValueError):
+        return False
+    many = absolute >> ABS_MT_POSITION_X & 1
+    one = absolute >> ABS_X & 1 and keys >> BTN_TOUCH & 1
+    return bool(direct and (many or one))
+
+
+def _bits(text):
+    """An input device's bitmap from sysfs: words in hex, the highest first, each as wide as a C long."""
+    width = struct.calcsize("l") * 2
+    words = text.split()
+    return int("".join(word.zfill(width) for word in words) or "0", 16)
+
+
+class Touch:
+    """The touch part of the device: given the device (device.py), which calls in here. Made on a touch
+    edition, or once the owner turns touch on (`edition` says which the card was)."""
+
+    def __init__(self, device, edition=True):
+        # The controls and the sounds are loaded here, so a device without touch (which never makes a Touch)
+        # never loads them.
         from .ui import TouchUI
         self.device = device
+        self.edition = bool(edition)
         self.ready = False                # the stage said touch is on
         self.last_speech = 0.0            # when the character last answered a touch aloud
         self.sounds_played = []           # the latest sounds asked for (the settings page and tests)
@@ -86,8 +152,8 @@ class Touch:
         return self.device.store.settings().get("touch") or {}
 
     def on(self):
-        """Touch is on: always, on a touch edition, unless the owner turned it off."""
-        return bool(self.options().get("enabled", True))
+        """Touch is on: as the owner chose, or, until they choose, as the card was made."""
+        return wanted(self.device.store.settings(), self.edition)
 
     def send_config(self):
         opts = self.options()
@@ -156,7 +222,7 @@ class Touch:
     def status(self):
         cid = self.device.active_id()
         return {
-            "edition": True,
+            "edition": self.edition,
             "on": self.on(),
             "ready": self.ready,
             "view": self.ui.view,
