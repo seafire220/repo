@@ -157,6 +157,12 @@ your browser:
 Nothing is ever added to the update repositories' files: each update is a *release* of its update repository
 (its Releases section), holding two files, the signed update and `latest.json`, which is what devices read.
 
+**How it knows which repository.** Not from folders or file names: each update carries, inside it, the kind of
+device it is for and the address where those devices look for updates, put there by its build (Make an update,
+or Make a TV box update). The desk opens the update, checks the two agree (and refuses to sign it if not), and
+publishes it in the repository at that address, the one its devices read. Devices check again: each installs
+only updates signed by your key and made for its own kind.
+
 It signs with your key, which never leaves your computer, and answers only the browser it opened. It says if
 `gh` is missing or not signed in, if the key is not the project's, and if this copy of the project is behind
 GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take, and never

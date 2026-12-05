@@ -491,6 +491,24 @@ class DeskTest(unittest.TestCase):
         with self.assertRaisesRegex(self.module.DeskError, "whole"):
             self.desk.receive("x.update", 10, io.BytesIO(b"short"))
 
+    def test_where_an_update_goes_is_read_from_the_update_itself(self):
+        """Not from its file's name or folder, nor from which build made it, but from the kind and the update address
+        it carries, signed: the address its own devices look in. So each lands where its devices will find it."""
+        import io
+        box, pi = self.unsigned("2026.12.5", "tvbox"), self.unsigned("2026.12.5", "pi")
+        # The box's update named as a Pi's, and the Pi's as a box's.
+        for path, name in ((box, "companion-2026.12.5.unsigned.update"), (pi, "companion-tvbox-2026.12.5.unsigned.update")):
+            with open(path, "rb") as f:
+                data = f.read()
+            received = self.desk.receive(name, len(data), io.BytesIO(data))
+            view = self.wait(self.desk.start_publish({"upload": received["upload"]}))
+            self.assertEqual(view["state"], "done", view)
+        creates = self.github.calls("release", "create")
+        self.assertEqual([c[4] for c in creates], [TV_REPO, PI_REPO])
+        self.assertEqual([os.path.basename(c[-2]) for c in creates],
+                         ["companion-tvbox-2026.12.5.update", "companion-2026.12.5.update"],
+                         "each signed file is named for what it is")
+
     def test_a_publishing_that_fails_says_why_and_releases_nothing(self):
         self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})
         self.desk.builds(fresh=True)
