@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- How updates reach the devices, in diagrams (docs/32-updates.md has every detail). Open this file in a browser. -->
+<title>Device update guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical reference the owner comes back to
+   IDEA an engineering datasheet for the update system: exact panels, one blue for the signing step
+   PICTURE the route an update travels, from the code to the devices, drawn large under the title
+   COLOUR white ground, black ink, cobalt #1240e0 for the strip and the signing step, pale #eef2ff zones, green kept, red refused
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT laptop: cobalt title strip with the three things to remember on its right, the big route below; phone: strip, then route, then the rest stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf4);--muted:light-dark(#4b5163,#a4abbf);--zone:light-dark(#eef2ff,#141b36);--line:light-dark(#cfd5e6,#2a3254);--panel:light-dark(#ffffff,#0e1327);--cobalt:light-dark(#1240e0,#8299ff);--keyfill:light-dark(#1240e0,#2b4fe6);--strip:light-dark(#1240e0,#13246b);--good:light-dark(#0a7a4a,#3fcf8e);--bad:light-dark(#c3242c,#ff6f6f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,4.4vw,50px)}
+h2{font-size:clamp(22px,2.4vw,28px);margin-bottom:8px}
+h3{font-size:18px;margin-bottom:6px}
+p{margin:6px 0}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+a{color:var(--cobalt)}
+.band{padding-block:clamp(24px,3.4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--strip);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(28px,4vw,56px))}
+.strip .wrap{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(20px,3vw,48px);align-items:end}
+.strip .lede{font-size:18px;color:#dce4ff;max-width:60ch;margin-top:14px}
+.remember{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.28);border-radius:12px;padding:16px 18px}
+.remember h3{color:#fff;margin-bottom:8px}
+.remember ol{margin:0;padding-left:20px;color:#eef2ff}
+.remember li{margin:5px 0}
+.remember code{color:#fff;font-size:13px}
+.sec{border-top:1px solid var(--line)}
+.sec .head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 40px;align-items:end;margin-bottom:14px}
+.sec .head p{color:var(--muted)}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+figure{margin:0}
+figure svg{display:block;width:100%;height:auto;min-width:760px}
+figcaption{color:var(--muted);font-size:15px;margin-top:10px;max-width:90ch}
+.points{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:12px 28px;margin:16px 0 0;padding:0;list-style:none}
+.points li{border-left:3px solid var(--cobalt);padding-left:12px}
+.kinds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.kind{background:var(--zone);border-radius:12px;padding:16px}
+.kind svg{display:block;width:100%;height:auto;margin:10px 0}
+.kind dl{margin:0}
+.kind dt{font-weight:600;margin-top:8px}
+.kind dd{margin:0;color:var(--muted)}
+.cmd{background:var(--zone);border-radius:10px;padding:14px 16px;margin:12px 0}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{border:1px solid var(--line);border-radius:10px;padding:12px;counter-increment:s}
+.steps li::before{content:counter(s);display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--keyfill);color:#fff;font-weight:600;font-size:14px;margin:0 8px 6px 0;vertical-align:middle}
+.muted{color:var(--muted)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;white-space:nowrap}
+td:first-child{font-weight:600}
+footer{color:var(--muted);font-size:14px}
+svg text{font-family:Inter,system-ui,sans-serif}
+svg .bx{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}
+svg .bk{fill:var(--keyfill);stroke:var(--keyfill)}
+svg .bz{fill:var(--zone);stroke:var(--cobalt);stroke-width:2}
+svg .bg{fill:var(--panel);stroke:var(--good);stroke-width:2}
+svg .br{fill:var(--panel);stroke:var(--bad);stroke-width:2}
+svg .t{font-size:15px;font-weight:600;fill:var(--ink)}
+svg .s{font-size:13px;fill:var(--muted)}
+svg .tw{font-size:15px;font-weight:600;fill:#fff}
+svg .sw{font-size:13px;fill:#dde5ff}
+svg .tg{font-size:15px;font-weight:600;fill:var(--good)}
+svg .tr{font-size:15px;font-weight:600;fill:var(--bad)}
+svg .tc{font-size:13px;font-weight:600;fill:var(--cobalt)}
+svg .l{stroke:var(--ink);stroke-width:1.6;fill:none}
+svg .lg{stroke:var(--good)}
+svg .lr{stroke:var(--bad)}
+svg .ld{stroke-dasharray:6 5}
+svg .a{font-size:13px;fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+svg .ag{fill:var(--good)}
+svg .ar{fill:var(--bad)}
+svg .lane{font-size:14px;font-weight:600;fill:var(--cobalt)}
+.mk{fill:var(--ink)}
+.mkg{fill:var(--good)}
+.mkr{fill:var(--bad)}
+@media(max-width:900px){.strip .wrap,.sec .head{grid-template-columns:minmax(0,1fr)}.kinds{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(auto-fit,minmax(11em,1fr))}}
+@media(max-width:600px){table{font-size:14px}th,td{padding:8px 6px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:none;padding:2px 0}.stack td::before{content:attr(data-l);display:block;font-size:13px;color:var(--muted);font-weight:400}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mkg" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="mr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mkr" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+</svg>
+
+<header class="band strip">
+  <div class="wrap">
+    <div>
+      <h1>How updates reach your devices</h1>
+      <p class="lede">Claude changes the code, GitHub builds it, your laptop signs it, and each device fetches the newest
+        signed release for its own kind. If an update does not work, the device goes back by itself.</p>
+    </div>
+    <aside class="remember" aria-label="Three things to remember">
+      <h3>If you forget everything else</h3>
+      <ol>
+        <li>Double-click <strong>Release desk</strong> on your Desktop.</li>
+        <li>Make an update. Once it is built, a draft is made by itself.</li>
+        <li>Try the draft on your own device, then press <strong>Publish to the devices</strong>.</li>
+      </ol>
+      <p>Your key: <code>~/companion-signing/update-key-private.pem</code>. Keep a backup; never share it.</p>
+    </aside>
+  </div>
+</header>
+
+<section class="band" aria-labelledby="route">
+  <div class="wrap">
+    <h2 id="route" hidden>The route an update travels</h2>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 300" role="img" aria-label="The route of an update: this project's code is built on GitHub into an unsigned update; the release desk on your laptop signs it and puts it in update-repo for Raspberry Pi devices or update-repo-tv for TV boxes; each device fetches from its own repository twice a day.">
+          <text class="a" x="10" y="106">Claude changes the code</text>
+          <rect class="bx" x="10" y="120" width="170" height="90" rx="10"/>
+          <text class="t" x="95" y="158" text-anchor="middle">This project</text>
+          <text class="s" x="95" y="180" text-anchor="middle">seafire220/repo</text>
+          <text class="s" x="95" y="198" text-anchor="middle">the code</text>
+          <path class="l" d="M180,165 H254" marker-end="url(#m)"/>
+          <text class="a" x="220" y="155" text-anchor="middle">Build</text>
+          <rect class="bx" x="260" y="120" width="180" height="90" rx="10"/>
+          <text class="t" x="350" y="158" text-anchor="middle">GitHub builds it</text>
+          <text class="s" x="350" y="180" text-anchor="middle">runs every test, makes</text>
+          <text class="s" x="350" y="198" text-anchor="middle">an unsigned update</text>
+          <path class="l" d="M440,165 H514" marker-end="url(#m)"/>
+          <text class="a" x="480" y="155" text-anchor="middle">unsigned</text>
+          <rect class="bk" x="520" y="120" width="190" height="90" rx="10"/>
+          <text class="tw" x="615" y="158" text-anchor="middle">Release desk</text>
+          <text class="sw" x="615" y="180" text-anchor="middle">on your laptop</text>
+          <text class="sw" x="615" y="198" text-anchor="middle">signs with your key</text>
+          <text class="a" x="615" y="236" text-anchor="middle">a draft first, or straight out</text>
+          <path class="l" d="M710,150 L783,96" marker-end="url(#m)"/>
+          <text class="a" x="738" y="112" text-anchor="middle">signed</text>
+          <path class="l" d="M710,180 L783,234" marker-end="url(#m)"/>
+          <text class="a" x="738" y="226" text-anchor="middle">signed</text>
+          <rect class="bx" x="790" y="40" width="170" height="90" rx="10"/>
+          <text class="t" x="875" y="78" text-anchor="middle">update-repo</text>
+          <text class="s" x="875" y="100" text-anchor="middle">its Releases</text>
+          <text class="s" x="875" y="118" text-anchor="middle">for Raspberry Pis</text>
+          <rect class="bx" x="790" y="200" width="170" height="90" rx="10"/>
+          <text class="t" x="875" y="238" text-anchor="middle">update-repo-tv</text>
+          <text class="s" x="875" y="260" text-anchor="middle">its Releases</text>
+          <text class="s" x="875" y="278" text-anchor="middle">for TV boxes</text>
+          <path class="l" d="M1034,85 H960" marker-start="url(#m)"/>
+          <text class="a" x="1000" y="76" text-anchor="middle">twice a day</text>
+          <path class="l" d="M1034,245 H960" marker-start="url(#m)"/>
+          <text class="a" x="1000" y="236" text-anchor="middle">twice a day</text>
+          <rect class="bx" x="1040" y="40" width="130" height="90" rx="10"/>
+          <text class="t" x="1105" y="82" text-anchor="middle">Raspberry Pi</text>
+          <text class="s" x="1105" y="104" text-anchor="middle">devices</text>
+          <rect class="bx" x="1040" y="200" width="130" height="90" rx="10"/>
+          <text class="t" x="1105" y="250" text-anchor="middle">TV boxes</text>
+        </svg>
+      </div>
+      <figcaption>Each device fetches from its own update repository twice a day; nothing reaches into a device
+        from outside. An update is a <em>release</em> of its update repository (its Releases section, holding the
+        signed update and <code>latest.json</code>), never files added to the repository. The private key never leaves
+        your laptop; devices hold only its public half, which is how they tell your updates from anyone else's.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="make">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="make">Making an update takes one button; the draft makes itself</h2>
+      <p>In the release desk: tick the devices, check the version (today's date is suggested), say what changed, choose
+        what happens when it is built, and press <strong>Build the update</strong>.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 300" role="img" aria-label="Making an update: you press Build; GitHub builds and tests it in about 15 minutes; the desk signs it on your laptop; then either a draft is made, you try it on your own device and publish it, or it is released straight to the devices, which take it within half a day.">
+          <rect class="bx" x="10" y="120" width="200" height="80" rx="10"/>
+          <text class="t" x="110" y="154" text-anchor="middle">Build the update</text>
+          <text class="s" x="110" y="176" text-anchor="middle">devices, version, notes</text>
+          <path class="l" d="M210,160 H264" marker-end="url(#m)"/>
+          <rect class="bx" x="270" y="120" width="200" height="80" rx="10"/>
+          <text class="t" x="370" y="154" text-anchor="middle">GitHub builds it</text>
+          <text class="s" x="370" y="176" text-anchor="middle">tests first, about 15 min</text>
+          <path class="l" d="M470,160 H524" marker-end="url(#m)"/>
+          <text class="a" x="497" y="150" text-anchor="middle">built</text>
+          <rect class="bk" x="530" y="120" width="200" height="80" rx="10"/>
+          <text class="tw" x="630" y="154" text-anchor="middle">The desk signs it</text>
+          <text class="sw" x="630" y="176" text-anchor="middle">by itself, on your laptop</text>
+          <path class="l" d="M730,140 L793,72" marker-end="url(#m)"/>
+          <text class="a" x="742" y="96" text-anchor="middle">draft first</text>
+          <rect class="bz" x="800" y="20" width="170" height="76" rx="10"/>
+          <text class="t" x="885" y="52" text-anchor="middle">A draft</text>
+          <text class="s" x="885" y="74" text-anchor="middle">devices can't see it</text>
+          <path class="l" d="M970,58 H1004" marker-end="url(#m)"/>
+          <rect class="bx" x="1010" y="20" width="160" height="76" rx="10"/>
+          <text class="t" x="1090" y="52" text-anchor="middle">You try it</text>
+          <text class="s" x="1090" y="74" text-anchor="middle">on your own device</text>
+          <path class="l" d="M1090,96 L1047,194" marker-end="url(#m)"/>
+          <text class="a" x="1078" y="152">Publish</text>
+          <path class="l" d="M730,180 L854,238" marker-end="url(#m)"/>
+          <text class="a" x="770" y="236" text-anchor="middle">or straight out</text>
+          <rect class="bg" x="860" y="200" width="250" height="80" rx="10"/>
+          <text class="tg" x="985" y="234" text-anchor="middle">Released to devices</text>
+          <text class="s" x="985" y="256" text-anchor="middle">they take it within half a day</text>
+        </svg>
+      </div>
+    </figure>
+    <ul class="points">
+      <li><strong>When it is built:</strong> make a draft to try first (the usual), publish it to the devices, or wait
+        for you to press <strong>Publish…</strong> under Builds.</li>
+      <li><strong>The desk must be open to sign</strong>, since your key is on the laptop. Closed, it carries on when
+        you open it again.</li>
+      <li><strong>Trying a draft:</strong> <strong>Show the file</strong> finds the signed update; on your device's
+        settings page, Device → Software → choose an update file.</li>
+      <li><strong>It will not let you slip:</strong> it refuses a version devices would not take, and never releases
+        one older than what they have.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="kinds">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="kinds">Three kinds of update, each with its way back</h2>
+      <p>Blue is what an update replaces; green is never touched. Almost every update is the first kind.</p>
+    </div>
+    <div class="kinds">
+      <div class="kind">
+        <h3>Ordinary update</h3>
+        <svg viewBox="0 0 300 186" role="img" aria-label="An ordinary update replaces our software only; the operating system stays the same and your data is kept.">
+          <rect class="bg" x="10" y="8" width="280" height="52" rx="8"/>
+          <text class="t" x="24" y="31">Your data</text><text class="s" x="24" y="50">characters, memories, keys</text><text class="tg" x="278" y="31" text-anchor="end">kept</text>
+          <rect class="bk" x="10" y="68" width="280" height="52" rx="8"/>
+          <text class="tw" x="24" y="91">Our software</text><text class="sw" x="24" y="110">the character, settings, screen</text><text class="tw" x="278" y="91" text-anchor="end">new</text>
+          <rect class="bx" x="10" y="128" width="280" height="52" rx="8"/>
+          <text class="t" x="24" y="151">Operating system</text><text class="s" x="24" y="170">Debian, libraries, drivers</text><text class="s" x="278" y="151" text-anchor="end">same</text>
+        </svg>
+        <dl>
+          <dt>Made with</dt><dd>Make an update.</dd>
+          <dt>Way back</dt><dd>The version before is kept beside it; the device switches back in about a minute.</dd>
+        </dl>
+      </div>
+      <div class="kind">
+        <h3>Packages or one-off steps</h3>
+        <svg viewBox="0 0 300 186" role="img" aria-label="An update with packages or steps replaces our software and changes some of the operating system; your data is kept.">
+          <rect class="bg" x="10" y="8" width="280" height="52" rx="8"/>
+          <text class="t" x="24" y="31">Your data</text><text class="s" x="24" y="50">characters, memories, keys</text><text class="tg" x="278" y="31" text-anchor="end">kept</text>
+          <rect class="bk" x="10" y="68" width="280" height="52" rx="8"/>
+          <text class="tw" x="24" y="91">Our software</text><text class="sw" x="24" y="110">the character, settings, screen</text><text class="tw" x="278" y="91" text-anchor="end">new</text>
+          <rect class="bz" x="10" y="128" width="280" height="52" rx="8"/>
+          <text class="t" x="24" y="151">Operating system</text><text class="s" x="24" y="170">some packages, one-off steps</text><text class="tc" x="278" y="151" text-anchor="end">partly</text>
+        </svg>
+        <dl>
+          <dt>Made with</dt><dd>Make an update, with the operating-system packages option.</dd>
+          <dt>Way back</dt><dd>A copy of the whole system is made first, and put back at the next start if anything fails.</dd>
+        </dl>
+      </div>
+      <div class="kind">
+        <h3>Whole-system update (rare)</h3>
+        <svg viewBox="0 0 300 186" role="img" aria-label="A whole-system update replaces both our software and the whole operating system; your data is kept.">
+          <rect class="bg" x="10" y="8" width="280" height="52" rx="8"/>
+          <text class="t" x="24" y="31">Your data</text><text class="s" x="24" y="50">characters, memories, keys</text><text class="tg" x="278" y="31" text-anchor="end">kept</text>
+          <rect class="bk" x="10" y="68" width="280" height="52" rx="8"/>
+          <text class="tw" x="24" y="91">Our software</text><text class="sw" x="24" y="110">the character, settings, screen</text><text class="tw" x="278" y="91" text-anchor="end">new</text>
+          <rect class="bk" x="10" y="128" width="280" height="52" rx="8"/>
+          <text class="tw" x="24" y="151">Operating system</text><text class="sw" x="24" y="170">all of it, from a new card image</text><text class="tw" x="278" y="151" text-anchor="end">new</text>
+        </svg>
+        <dl>
+          <dt>Made with</dt><dd>Whole-system update in the desk (a card-image build).</dd>
+          <dt>Way back</dt><dd>The same copy: the new system gets three starts to say it works, then the old one goes back.</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="choose">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="choose">Each device takes only the newest signed update for its kind</h2>
+      <p>Nothing is pushed to a device: it asks its own update repository, and checks everything itself before it
+        changes anything.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 350" role="img" aria-label="How a device chooses: twice a day it reads latest.json from its own update repository; if the version is newer it downloads the update and checks the signature, its kind, that it is newer and that the contents are intact; if any check fails nothing changes; otherwise it waits for the night or Install now, installs and restarts; if it starts properly it keeps it, otherwise it goes back by itself.">
+          <rect class="bx" x="10" y="100" width="130" height="50" rx="25"/>
+          <text class="t" x="75" y="130" text-anchor="middle">Twice a day</text>
+          <path class="l" d="M140,125 H184" marker-end="url(#m)"/>
+          <rect class="bx" x="190" y="90" width="220" height="70" rx="10"/>
+          <text class="t" x="300" y="120" text-anchor="middle">Reads latest.json</text>
+          <text class="s" x="300" y="142" text-anchor="middle">from its own update repo</text>
+          <path class="l" d="M410,125 H449" marker-end="url(#m)"/>
+          <polygon class="bx" points="455,125 530,83 605,125 530,167"/>
+          <text class="t" x="530" y="121" text-anchor="middle">Newer than</text>
+          <text class="t" x="530" y="139" text-anchor="middle">its own?</text>
+          <path class="l" d="M530,167 V196" marker-end="url(#m)"/>
+          <text class="a" x="530" y="216" text-anchor="middle">no: nothing to do</text>
+          <path class="l" d="M605,125 H659" marker-end="url(#m)"/>
+          <text class="a" x="632" y="115" text-anchor="middle">yes</text>
+          <rect class="bx" x="665" y="90" width="150" height="70" rx="10"/>
+          <text class="t" x="740" y="130" text-anchor="middle">Downloads it</text>
+          <path class="l" d="M815,125 H859" marker-end="url(#m)"/>
+          <rect class="bx" x="865" y="80" width="305" height="90" rx="10"/>
+          <text class="t" x="1017" y="112" text-anchor="middle">Checks it</text>
+          <text class="s" x="1017" y="134" text-anchor="middle">your signature, its own kind,</text>
+          <text class="s" x="1017" y="154" text-anchor="middle">newer, contents intact</text>
+          <path class="l lr" d="M1017,80 V54" marker-end="url(#mr)"/>
+          <text class="a ar" x="1027" y="72">any fails</text>
+          <rect class="br" x="900" y="8" width="235" height="40" rx="8"/>
+          <text class="tr" x="1017" y="33" text-anchor="middle">Refused, nothing changes</text>
+          <path class="l" d="M1025,170 V244" marker-end="url(#m)"/>
+          <text class="a" x="1035" y="212">all pass</text>
+          <rect class="bx" x="880" y="250" width="290" height="70" rx="10"/>
+          <text class="t" x="1025" y="280" text-anchor="middle">Waits for the night</text>
+          <text class="s" x="1025" y="302" text-anchor="middle">2 to 5 am, or Install now</text>
+          <path class="l" d="M880,285 H836" marker-end="url(#m)"/>
+          <rect class="bx" x="640" y="250" width="190" height="70" rx="10"/>
+          <text class="t" x="735" y="290" text-anchor="middle">Installs, restarts</text>
+          <path class="l" d="M640,285 H581" marker-end="url(#m)"/>
+          <polygon class="bx" points="425,285 500,243 575,285 500,327"/>
+          <text class="t" x="500" y="281" text-anchor="middle">Starts</text>
+          <text class="t" x="500" y="299" text-anchor="middle">properly?</text>
+          <path class="l lg" d="M425,285 L356,258" marker-end="url(#mg)"/>
+          <text class="a ag" x="392" y="258" text-anchor="middle">yes</text>
+          <path class="l lr" d="M425,285 L356,314" marker-end="url(#mr)"/>
+          <text class="a ar" x="392" y="326" text-anchor="middle">no</text>
+          <rect class="bg" x="150" y="232" width="200" height="44" rx="8"/>
+          <text class="tg" x="250" y="259" text-anchor="middle">Keeps it</text>
+          <rect class="br" x="150" y="296" width="200" height="44" rx="8"/>
+          <text class="tr" x="250" y="323" text-anchor="middle">Goes back by itself</text>
+        </svg>
+      </div>
+      <figcaption>"Starts properly" means it answers with the new version within two and a half minutes, and the
+        screen program stays up. A Raspberry Pi refuses a TV box update and the other way round; every device
+        refuses an update that is older, unsigned, or signed with any key but yours. At night means 2 to 5 am, and
+        only when nobody has talked to the character for half an hour.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="whole">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="whole">A whole-system update happens while the device starts</h2>
+      <p>The device's start-up system does the work before the old system is running, so nothing is in use while it
+        is replaced. The packages kind uses the same way back.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 320" role="img" aria-label="A whole-system update on the device: downloaded and checked while it runs; on restart the start-up system checks it again, copies the old system, puts the new one in keeping the data and the device's own files, and gives it up to three trial starts; if it says it works it is done and the copy is deleted; if not, the old system is put back with the data kept. A power cut at any point is taken up at the next start.">
+          <path class="l ld" d="M820,130 V92 H340 V124" marker-end="url(#m)"/>
+          <text class="a" x="580" y="84" text-anchor="middle">power cut? it carries on at the next start</text>
+          <rect class="bx" x="10" y="130" width="190" height="80" rx="10"/>
+          <text class="t" x="105" y="164" text-anchor="middle">Downloaded, checked</text>
+          <text class="s" x="105" y="186" text-anchor="middle">while it runs as usual</text>
+          <path class="l" d="M200,170 H244" marker-end="url(#m)"/>
+          <text class="a" x="222" y="122" text-anchor="middle">restart</text>
+          <rect class="bk" x="250" y="130" width="180" height="80" rx="10"/>
+          <text class="tw" x="340" y="164" text-anchor="middle">Start-up system</text>
+          <text class="sw" x="340" y="186" text-anchor="middle">checks it again</text>
+          <path class="l" d="M430,170 H474" marker-end="url(#m)"/>
+          <rect class="bx" x="480" y="130" width="190" height="80" rx="10"/>
+          <text class="t" x="575" y="164" text-anchor="middle">Copies the old system</text>
+          <text class="s" x="575" y="186" text-anchor="middle">about 10 minutes</text>
+          <path class="l" d="M670,170 H714" marker-end="url(#m)"/>
+          <rect class="bx" x="720" y="130" width="200" height="80" rx="10"/>
+          <text class="t" x="820" y="164" text-anchor="middle">Puts the new one in</text>
+          <text class="s" x="820" y="186" text-anchor="middle">data and own files kept</text>
+          <path class="l" d="M920,170 H964" marker-end="url(#m)"/>
+          <rect class="bx" x="970" y="130" width="200" height="80" rx="10"/>
+          <text class="t" x="1070" y="164" text-anchor="middle">Trial starts</text>
+          <text class="s" x="1070" y="186" text-anchor="middle">up to three</text>
+          <path class="l lg" d="M1070,130 V86" marker-end="url(#mg)"/>
+          <text class="a ag" x="1080" y="112">says it works</text>
+          <rect class="bg" x="970" y="20" width="200" height="60" rx="10"/>
+          <text class="tg" x="1070" y="46" text-anchor="middle">Done</text>
+          <text class="s" x="1070" y="66" text-anchor="middle">the copy is deleted</text>
+          <path class="l lr" d="M1070,210 V280 H926" marker-end="url(#mr)"/>
+          <text class="a ar" x="1062" y="244" text-anchor="end">3 starts, no answer</text>
+          <rect class="br" x="720" y="250" width="200" height="60" rx="10"/>
+          <text class="tr" x="820" y="276" text-anchor="middle">Old system put back</text>
+          <text class="s" x="820" y="296" text-anchor="middle">data kept</text>
+        </svg>
+      </div>
+      <figcaption>Each step is written down before it begins. A start that does not say it works within ten minutes,
+        or falls into an emergency shell, restarts and counts as a try. The boot partition (the kernel and the start-up
+        system) is never written, so the way back always works. Tested on a full 2 GB TV box system: the new one went
+        in in 34 seconds, every file as the image has it, and the old one came back in under a minute.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="fails">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="fails">If the internet route fails, there are two ways by hand</h2>
+      <p>The first works for every kind of update, with no internet at all on a Pi. The second always works, but
+        starts the device from scratch.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 350" role="img" aria-label="Two ways by hand: an update file from its release page, sent to the device's settings page (Device, Software, choose a file), reached over home Wi-Fi, the device's setup network or a USB-C cable on a Pi, and checked and installed like a downloaded update; or, as the last resort, download a backup, write the latest image to the card, set it up again, and restore the backup.">
+          <text class="lane" x="10" y="24">An update file, by hand (any kind of update)</text>
+          <rect class="bx" x="10" y="50" width="220" height="76" rx="10"/>
+          <text class="t" x="120" y="82" text-anchor="middle">Its release page</text>
+          <text class="s" x="120" y="104" text-anchor="middle">the .update file</text>
+          <path class="l" d="M230,88 H324" marker-end="url(#m)"/>
+          <text class="a" x="277" y="78" text-anchor="middle">download</text>
+          <rect class="bx" x="330" y="50" width="330" height="76" rx="10"/>
+          <text class="t" x="495" y="82" text-anchor="middle">The device's settings page</text>
+          <text class="s" x="495" y="104" text-anchor="middle">Device → Software → choose a file</text>
+          <path class="l" d="M380,150 V126 M495,150 V126 M610,150 V126"/>
+          <rect class="bz" x="330" y="150" width="100" height="30" rx="15"/>
+          <text class="s" x="380" y="170" text-anchor="middle">home Wi-Fi</text>
+          <rect class="bz" x="440" y="150" width="110" height="30" rx="15"/>
+          <text class="s" x="495" y="170" text-anchor="middle">setup network</text>
+          <rect class="bz" x="560" y="150" width="100" height="30" rx="15"/>
+          <text class="s" x="610" y="170" text-anchor="middle">USB-C (Pi)</text>
+          <text class="a" x="610" y="202" text-anchor="middle">http://10.12.194.1</text>
+          <path class="l" d="M660,88 H754" marker-end="url(#m)"/>
+          <text class="a" x="707" y="78" text-anchor="middle">Install</text>
+          <rect class="bg" x="760" y="50" width="410" height="76" rx="10"/>
+          <text class="tg" x="965" y="82" text-anchor="middle">Checked and installed</text>
+          <text class="s" x="965" y="104" text-anchor="middle">exactly like a downloaded update</text>
+          <text class="lane" x="10" y="250">A fresh card, the last resort</text>
+          <rect class="bx" x="10" y="270" width="250" height="70" rx="10"/>
+          <text class="t" x="135" y="300" text-anchor="middle">Download a backup</text>
+          <text class="s" x="135" y="322" text-anchor="middle">if its page still opens</text>
+          <path class="l" d="M260,305 H314" marker-end="url(#m)"/>
+          <rect class="bx" x="320" y="270" width="250" height="70" rx="10"/>
+          <text class="t" x="445" y="300" text-anchor="middle">Write the latest image</text>
+          <text class="s" x="445" y="322" text-anchor="middle">Raspberry Pi Imager</text>
+          <path class="l" d="M570,305 H624" marker-end="url(#m)"/>
+          <rect class="bx" x="630" y="270" width="220" height="70" rx="10"/>
+          <text class="t" x="740" y="310" text-anchor="middle">Set it up again</text>
+          <path class="l" d="M850,305 H904" marker-end="url(#m)"/>
+          <rect class="bg" x="910" y="270" width="260" height="70" rx="10"/>
+          <text class="tg" x="1040" y="300" text-anchor="middle">Restore the backup</text>
+          <text class="s" x="1040" y="322" text-anchor="middle">then put the keys back in</text>
+        </svg>
+      </div>
+      <figcaption>USB-C works on a Raspberry Pi only: connect it to a computer and open http://10.12.194.1. Backups
+        never hold the AI keys, the settings-page password or Wi-Fi, so those are entered again. A TV box is written
+        afresh with its card and the toothpick, or with the installer card for a box that runs from its own memory.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="laptop">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="laptop">Setting up a laptop takes one line</h2>
+      <p>On a Mac, open Terminal (Applications, Utilities, Terminal), paste this, and press Return. Run it again any
+        time to bring everything up to date.</p>
+    </div>
+    <div class="cmd scroll"><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/seafire220/repo/main/device/release-desk/setup-mac.sh)"</code></div>
+    <ol class="steps">
+      <li><strong>Developer tools</strong><br>Apple's, for git and Python 3; it asks to install them if missing.</li>
+      <li><strong>The project</strong><br>Downloaded to <code>~/companion-project</code>, or brought up to date.</li>
+      <li><strong>GitHub's gh</strong><br>Installed if missing, then signed in through your browser.</li>
+      <li><strong>Your signing key</strong><br>Found and checked; copied into place if it is elsewhere on the Mac.</li>
+      <li><strong>Release desk</strong><br>A shortcut on your Desktop. Double-click it from then on.</li>
+    </ol>
+    <p class="muted">On Windows or Linux: <code>git clone https://github.com/seafire220/repo.git</code>, install gh and
+      run <code>gh auth login</code>, then open <code>device/release-desk/start.bat</code> (or <code>start.sh</code>).</p>
+  </div>
+</section>
+
+<section class="band sec" aria-labelledby="where">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="where">Where everything lives</h2>
+      <p>Three repositories on GitHub, two folders on your laptop, and what each device carries.</p>
+    </div>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>What</th><th>Where</th><th>What is in it</th></tr></thead>
+        <tbody>
+          <tr><td data-l="What">The code</td><td data-l="Where"><a href="https://github.com/seafire220/repo">seafire220/repo</a></td><td data-l="What is in it">Everything Claude works on; its Actions build the updates and card images. Its Releases hold the card images (device-image-…, tvbox-image-…).</td></tr>
+          <tr><td data-l="What">Pi updates</td><td data-l="Where"><a href="https://github.com/seafire220/update-repo/releases">seafire220/update-repo</a></td><td data-l="What is in it">Releases only: each holds a signed .update file and latest.json. Raspberry Pi devices read the newest.</td></tr>
+          <tr><td data-l="What">TV box updates</td><td data-l="Where"><a href="https://github.com/seafire220/update-repo-tv/releases">seafire220/update-repo-tv</a></td><td data-l="What is in it">The same, for TV boxes. It must stay public, as must update-repo.</td></tr>
+          <tr><td data-l="What">Your signing key</td><td data-l="Where"><code>~/companion-signing/update-key-private.pem</code></td><td data-l="What is in it">On your laptop only, with a backup kept offline. Lose it and sold devices can never be updated; whoever has it can update them all.</td></tr>
+          <tr><td data-l="What">Your copy of the project</td><td data-l="Where"><code>~/companion-project</code></td><td data-l="What is in it">The release desk and the release tool. Signed updates are kept in <code>dist/published</code> inside it.</td></tr>
+          <tr><td data-l="What">Each device</td><td data-l="Where">its card</td><td data-l="What is in it">Its software, the public half of your key, and the address of its own update repository.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<footer class="band sec">
+  <div class="wrap">
+    <p>Every detail is in <code>docs/32-updates.md</code> in the project. Without the desk, the same is done in Terminal
+      with <code>python3 device/release.py publish &lt;a build's link&gt;</code>. Drawn 5 December 2026.</p>
+  </div>
+</footer>
+</body>
+</html>

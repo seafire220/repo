@@ -1,5 +1,7 @@
 # Software updates for sold devices
 
+**In diagrams:** [updates-guide.html](updates-guide.html) (open it in a browser): the route an update travels, making one with the release desk, the three kinds, how a device chooses, a whole-system update, the ways by hand, setting up a laptop, and where everything lives.
+
 Status: 2026-11-20. Built and tested in software (`core/tests/test_updates.py`): signing, checking,
 downloading, the settings page, and the installer itself switching versions and going back. Not yet
 tried on a real Pi. 2026-11-29: operating-system packages, one-off steps and whole-system updates
