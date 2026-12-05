@@ -4,7 +4,11 @@ Status: 2026-11-20. Built and tested in software (`core/tests/test_updates.py`):
 downloading, the settings page, and the installer itself switching versions and going back. Not yet
 tried on a real Pi. 2026-11-29: operating-system packages, one-off steps and whole-system updates
 (`core/tests/test_system_updates.py`, and the start-up part inside the real Raspberry Pi OS and Armbian
-start-up systems: "Whole-system updates", below).
+start-up systems: "Whole-system updates", below). 2026-11-30: a whole TV box system at full size (2 GB, 58,419
+files) put in by the box's real start-up system under emulation, in 11 minutes (the copy of the old system
+10 of them, putting the new one in 34 seconds): every file as the image has it (kind, permissions, owner, size,
+links), the device's data, name and settings kept, a program's capability kept; three starts without an
+answer then put the old system back, in under a minute.
 
 A device you have sold keeps getting your fixes. It looks for updates twice a day and installs them at
 night. Updates must be **signed with your key**: a device installs nothing else. If a new version does
@@ -359,7 +363,9 @@ device/system-update/companion-system-update` to try a changed updater without b
 - **A real Pi**: the installer has run as a real process against a stand-in system (`test_updates.py`), not on a device.
   The whole-system updater has run inside the real start-up systems of Raspberry Pi OS (busybox) and Armbian
   (klibc) under emulation, on loop-device partitions (`device/system-update/check-startup.py`, which every
-  image build now runs), but not yet on a device starting from its card (`15-hardware-test-plan.md`, T27–T32).
+  image build now runs), and on a full-size TV box system (above), but not yet on a device starting from its
+  card (`15-hardware-test-plan.md`, T27–T32). Under emulation every tar it runs must run from inside the system
+  it unpacks (the emulator looks names up from the folder it runs in); on a device that makes no difference.
 - **A second kernel to fall back to**: a Pi could try a new kernel once with its firmware's `tryboot` and keep
   the old one until the new one has started; packages bring kernels straight in for now.
 - **Updates in stages**: every device takes an update the night after it is published. Releasing to a few devices first would need a list of which ones, or a percentage in `latest.json`.
