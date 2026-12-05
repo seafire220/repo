@@ -121,6 +121,47 @@ class SystemFilesTest(unittest.TestCase):
         for source in release.SYSTEM_FILES.values():
             self.assertTrue(os.path.isfile(os.path.join(REPO, source)), source)
 
+    # The folders that hold what goes on a device besides core/ and stage/ (which updates carry whole).
+    DEVICE_FOLDERS = ("device/config", "device/systemd", "device/readonly", "device/usb", "device/system-update",
+                      "device/updater", "tvbox/bin", "tvbox/config")
+    # Their files that updates do not carry, on purpose, and why. To change one of the settings on devices
+    # already sold, give an update a one-off step (device/steps/, docs/32-updates.md).
+    NOT_IN_UPDATES = {
+        "device/config/boot-config.txt": "added to the Pi's boot settings once, when the card is made",
+        "device/config/default-companion": "the device's own settings file, which updates never touch",
+        "device/config/journald.conf": "a system setting made once, when the card is made",
+        "device/config/system.conf": "a system setting made once, when the card is made",
+        "device/config/pam-companion-stage": "a system setting made once, when the card is made",
+        "device/readonly/journald-readonly.conf": "power-cut protection's journal setting, made with the card",
+        "device/system-update/check-startup.py": "a tool for checking the start-up updater, never on a device",
+        "tvbox/config/weston.ini": "the box's screen settings, which updates never touch",
+        "tvbox/config/companion-tvbox.default": "added once to the device's own settings file, which updates never touch",
+        "tvbox/config/90-companion-networkmanager.yaml": "a system setting made once, when the card is made",
+    }
+
+    def test_every_file_for_the_device_goes_with_the_updates_or_is_set_once_on_purpose(self):
+        """A new service, helper or setting in device/ or tvbox/ reaches devices already sold only if updates carry
+        it, so none can be forgotten: each is on the release tool's lists, or in NOT_IN_UPDATES with its reason."""
+        spec = importlib.util.spec_from_file_location("release_tool_lists", os.path.join(REPO, "device", "release.py"))
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        carried = set(release.SYSTEM_FILES.values()) | set(release.TVBOX_FILES.values()) | set(release.PROGRAMS)
+        carried |= {os.path.relpath(path, REPO).replace(os.sep, "/")
+                    for path in [release.PUBLIC_KEY] + [kind["address"] for kind in release.KINDS.values()]}
+        forgotten = []
+        for folder in self.DEVICE_FOLDERS:
+            for name in sorted(os.listdir(os.path.join(REPO, folder))):
+                path = folder + "/" + name
+                if name != "__pycache__" and path not in carried and path not in self.NOT_IN_UPDATES:
+                    forgotten.append(path)
+        self.assertEqual(forgotten, [], "updates do not carry these, so devices already sold would never get them. "
+                         "Add each to device/release.py (SYSTEM_FILES for both kinds of device, TVBOX_FILES for TV "
+                         "boxes only) and to where the updater puts it (device/updater/companion-update.py); or, if "
+                         "it is set once when a card is made, to NOT_IN_UPDATES in this test, with the reason")
+        for path in self.NOT_IN_UPDATES:
+            self.assertTrue(os.path.isfile(os.path.join(REPO, path)), "%s is gone: take it off NOT_IN_UPDATES" % path)
+            self.assertNotIn(path, carried, "%s is carried by updates after all: take it off NOT_IN_UPDATES" % path)
+
 
 
 

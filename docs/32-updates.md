@@ -413,6 +413,26 @@ Raspberry Pi device's:
   version number for both means the same software: give a TV box update the version of the Pi update
   made from the same code.
 
+**Where a change goes.** It is one project, built twice; the two update repositories exist so each kind of
+device only ever sees updates made for it, not because the software differs.
+
+- **Almost everything is shared:** `core/` (conversation, voices, characters, memory, the settings page) and
+  `stage/` (the screen program, one build for both). Change it once and both kinds get it with their next
+  update. Updates carry these folders whole, so a new file in them needs nothing else.
+- **What differs on a box is settings, not a second program:** the box's settings file (written once by
+  `tvbox/install.sh`: the remote's keys, no USB connection to a computer, ...) is read by the same core. A
+  feature that should behave differently on a box is a setting in `core/`.
+- **`tvbox/`** holds only what a box needs instead of a Pi: the screen under Weston, its sound and HDMI-CEC
+  helpers, the installer card. **`device/`** holds the shared system files (services, the updater) and the
+  tools, beside the Pi's card-image builder.
+- **A new system file** (a service, a helper program, a system setting) is the one case with lists to keep:
+  `SYSTEM_FILES` (both kinds) or `TVBOX_FILES` (TV boxes only) in `device/release.py`, where the device's
+  updater puts it (`device/updater/companion-update.py`), and the card installer (`device/install.sh` or
+  `tvbox/install.sh`). Forget one and **Tests** fail on that branch and say what to add; move or rename a listed
+  file and the build stops before anything is published. Settings made once with a new card, which updates
+  must not overwrite, are listed in that test (`core/tests/test_device_files.py`) with the reason; to change one
+  on devices already sold, an update carries a one-off step.
+
 **Releasing one:** as above, with **Make a TV box update** in step 2 (its artifact is
 `companion-tvbox-<version>-unsigned`). `publish` then makes the release in
 [seafire220/update-repo-tv](https://github.com/seafire220/update-repo-tv) by itself (by hand: tag `v<version>`,

@@ -109,6 +109,9 @@ SYSTEM_FILES = {
     "initramfs-hook": "device/system-update/initramfs-hook",
     "initramfs-premount": "device/system-update/initramfs-premount",
 }
+# Programs every update carries as bin/<name>, beside the stage program.
+PROGRAMS = ("device/usb/companion-usb-gadget", "device/readonly/companion-data-check",
+            "device/readonly/companion-firstboot")
 STEPS = os.path.join(REPO, "device", "steps")
 STEP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.sh$")
 MAX_UPDATE = 700 * 1024 * 1024                 # as devices take them (core/companion/updates.py)
@@ -282,8 +285,8 @@ def _payload(version, stage_binary, requirements=None, wheels=None, models=None,
         _add(tar, "core/companion/VERSION", (version + "\n").encode())
         with open(stage_binary, "rb") as f:
             _add(tar, "bin/stage", f.read(), 0o755)
-        for program in ("usb/companion-usb-gadget", "readonly/companion-data-check", "readonly/companion-firstboot"):
-            with open(os.path.join(REPO, "device", program), "rb") as f:
+        for program in PROGRAMS:
+            with open(os.path.join(REPO, program), "rb") as f:
                 _add(tar, "bin/" + os.path.basename(program), f.read(), 0o755)
         vrma = os.path.join(REPO, "stage", "motions", "vrma")
         for name in sorted(os.listdir(vrma)):

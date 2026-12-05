@@ -36,9 +36,11 @@ system settings from `device/`. With them come the speech-recognition, voice and
 downloaded during the build from their publishers and checked against fixed hashes, and the licence
 notices. Nothing else is copied to the device: not Character Studio, the docs, the tests or the tools.
 
-`device/install.sh` is the one list of what is installed and where (under `/opt/companion`).
-`build-image.sh` runs it inside an official Raspberry Pi OS Lite image to make the card image, and
-updates (`release.py`) carry the same parts.
+`device/install.sh` installs these on a new card (under `/opt/companion`; a TV box's `tvbox/install.sh`
+adds the box's own files). `build-image.sh` runs it inside an official Raspberry Pi OS Lite image to make the
+card image, and updates (`release.py`) carry the same parts: a test makes sure every service, helper and
+setting is on the update lists, or set once on new cards on purpose. Where a change goes (shared, TV box only,
+or a new system file): [docs/32-updates.md](docs/32-updates.md), "Where a change goes".
 
 ### Making a card image and putting it on a card
 
