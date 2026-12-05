@@ -270,7 +270,7 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
         unit = "etc/systemd/system/"
         one = self.version("1", {"companion-core.service": (unit + "companion-core.service", 0o644, True),
                                  "companion-old.service": (unit + "companion-old.service", 0o644, True),
-                                 "50-old.rules": ("etc/udev/rules.d/50-old.rules", 0o644, False)})
+                                 "50-companion-old.rules": ("etc/udev/rules.d/50-companion-old.rules", 0o644, False)})
         two = self.version("2", {"companion-core.service": (unit + "companion-core.service", 0o644, True),
                                  "companion-new.service": (unit + "companion-new.service", 0o644, True)})
         self.updater.install_system_files(one)                     # the card's first version
@@ -279,14 +279,14 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
 
         self.updater.install_system_files(two, one)                # an update
         self.assertFalse(os.path.exists(self.at(unit + "companion-old.service")))
-        self.assertFalse(os.path.exists(self.at("etc/udev/rules.d/50-old.rules")))
+        self.assertFalse(os.path.exists(self.at("etc/udev/rules.d/50-companion-old.rules")))
         self.assertTrue(os.path.isfile(self.at(unit + "companion-new.service")))
         self.assertEqual(self.calls_made(), ["disable --now companion-old.service", "daemon-reload",
                                              "enable --now companion-new.service"])
 
         self.updater.install_system_files(one, two)                # going back
         self.assertTrue(os.path.isfile(self.at(unit + "companion-old.service")))
-        self.assertTrue(os.path.isfile(self.at("etc/udev/rules.d/50-old.rules")))
+        self.assertTrue(os.path.isfile(self.at("etc/udev/rules.d/50-companion-old.rules")))
         self.assertFalse(os.path.exists(self.at(unit + "companion-new.service")))
         self.assertEqual(self.calls_made(), ["disable --now companion-new.service", "daemon-reload",
                                              "enable --now companion-old.service"])
@@ -321,6 +321,21 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
         for name in ("companion-update.path", "companion-core.service"):
             self.assertTrue(os.path.isfile(self.at(unit + name)), "kept: %s" % name)
         self.assertEqual(self.calls_made(), [], "nothing stopped or switched off")
+
+    def test_where_a_system_file_may_go(self):
+        """Our own folders, and the system's folders for settings, where a file of ours has "companion" in its name
+        or its folder's: never one of the operating system's own files."""
+        good = ("usr/local/lib/companion/helper", "usr/local/lib/companion-tvbox/stage-in-weston",
+                "etc/modprobe.d/companion-sound.conf", "etc/udev/hwdb.d/60-companion-remote.hwdb",
+                "etc/NetworkManager/conf.d/companion-wifi.conf", "etc/systemd/journald.conf.d/companion.conf",
+                "etc/systemd/system/companion-stage.service.d/tvbox.conf", "etc/sysctl.d/90-companion.conf")
+        bad = ("etc/modprobe.d/alsa-base.conf", "etc/default/companion", "etc/systemd/system.conf", "etc/passwd",
+               "etc/udev/rules.d/", "usr/local/lib/companion/", "etc/systemd/system/getty@tty1.service",
+               "usr/local/bin/companion-tool")
+        for path in good:
+            self.assertTrue(self.updater._good_entry({"source": "x", "path": path, "mode": 0o644}), path)
+        for path in bad:
+            self.assertFalse(self.updater._good_entry({"source": "x", "path": path, "mode": 0o644}), path)
 
     def test_a_list_without_the_updaters_own_services_takes_nothing_away(self):
         unit = "etc/systemd/system/"

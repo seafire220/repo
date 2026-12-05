@@ -120,9 +120,17 @@ SWITCHED_ON = {
               "companion-update-boot.service", "companion-tvbox-sound.service", "companion-tvbox-cec.service",
               "companion-tvbox-install.service"},
 }
-# Where a version's system files may go: the only places one is ever put, or taken away from.
-SYSTEM_PLACES = ("etc/systemd/system/", "etc/udev/rules.d/", "etc/polkit-1/rules.d/",
-                 "usr/lib/NetworkManager/system-connections/", "usr/local/lib/companion-tvbox/")
+# Where a version's system files may go: the only places one is ever put, or taken away from. Our own folders, and
+# the system's folders for settings each one adds to (services and their changes, udev's rules and key maps, polkit,
+# NetworkManager, the system's, the log's and logind's settings, kernel module options, kernel settings, files
+# made at start, sound). In those shared folders, a file of ours has "companion" in its name (or its folder's), so
+# a list can never name one of the operating system's own files. A new place is one more line here (and Tests).
+OWN_PLACES = ("usr/local/lib/companion-tvbox/", "usr/local/lib/companion/")
+SHARED_PLACES = ("etc/systemd/system/", "etc/systemd/system.conf.d/", "etc/systemd/journald.conf.d/",
+                 "etc/systemd/logind.conf.d/", "etc/udev/rules.d/", "etc/udev/hwdb.d/", "etc/polkit-1/rules.d/",
+                 "usr/lib/NetworkManager/system-connections/", "etc/NetworkManager/conf.d/", "etc/modprobe.d/",
+                 "etc/sysctl.d/", "etc/tmpfiles.d/", "etc/alsa/conf.d/")
+SYSTEM_PLACES = OWN_PLACES + SHARED_PLACES
 # Never taken away or switched off, whatever a version lists: the updater's own services, and the two it checks.
 KEPT_SERVICES = {"companion-update.service", "companion-update.path", "companion-update-boot.service",
                  "companion-core.service", "companion-stage.service"}
@@ -612,13 +620,18 @@ def _unit_of(path):
 
 def _good_entry(entry):
     """Whether a listed system file is one this updater puts in place: a plain name in the version's system folder,
-    going to one of the places system files go, with a mode a system file has."""
+    going to one of the places system files go (in a shared one, with "companion" in its name or its folder's), with
+    a mode a system file has."""
     if not isinstance(entry, dict):
         return False
     path, source, mode = entry.get("path"), entry.get("source"), entry.get("mode")
-    return (isinstance(path, str) and isinstance(source, str) and isinstance(mode, int) and not isinstance(mode, bool)
+    if not (isinstance(path, str) and isinstance(source, str) and isinstance(mode, int) and not isinstance(mode, bool)
             and mode in (0o600, 0o644, 0o755) and bool(SOURCE_NAME.match(source)) and path == os.path.normpath(path)
-            and not os.path.isabs(path) and ".." not in path.split("/") and path.startswith(SYSTEM_PLACES))
+            and not os.path.isabs(path) and ".." not in path.split("/")):
+        return False
+    place = next((p for p in SYSTEM_PLACES if path.startswith(p)), None)
+    below = path[len(place):] if place else ""
+    return bool(below) and (place in OWN_PLACES or "companion" in below)
 
 
 def system_files_of(release):

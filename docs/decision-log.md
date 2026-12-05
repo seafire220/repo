@@ -1369,3 +1369,19 @@ rejected. Settled entries are not reopened without new evidence.
   naming the page. The tables in the code carry a pointer to the page too.
 - Why: a version's list decides what devices take away; a wrong one should stop the person who made it, with
   the reason and where to read how, long before it reaches a device.
+
+## D-086 — Where a version's system files may go: our folders, and the system's settings folders, by name
+
+- Date: 2026-12-05
+- Decision: a version's system files may go to our own folders (`/usr/local/lib/companion/`,
+  `/usr/local/lib/companion-tvbox/`) and to the system's folders for settings each one adds to (services and
+  their changes, udev's rules and key maps, polkit, NetworkManager's connections and settings, the system's,
+  the log's and logind's settings, kernel module options, kernel settings, files made at start, sound). In those
+  shared folders a file of ours must have "companion" in its name or its folder's. Any kind of file, with one
+  of three modes (0644, 0755, 0600).
+- Why: the first list (services, udev and polkit rules, network connections, the box's folder) was narrower than
+  a device may need, and a folder added once devices are sold only works from the update after (the updater
+  installing an update is the one already on the device), so the folders were widened before the first devices.
+  The name rule keeps a mistaken list from ever replacing or taking away one of the operating system's own files.
+- Rejected: any folder at all (a list could then name, and later take away, a file the system needs); files that
+  change something the system already has (a line in its settings): those stay one-off steps.

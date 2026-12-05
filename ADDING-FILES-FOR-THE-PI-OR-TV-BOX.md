@@ -59,6 +59,26 @@ For step 5, updates then switch the service on for devices already sold. No one-
 
 Copy what the lines around it do.
 
+### What a system file can be, and where it can go
+
+- **Any kind of file:** a service, a script or program, a rule, a settings file. There is no special format.
+- **Its permissions:** one of three: `0o644` (an ordinary file), `0o755` (a program or script), `0o600` (readable
+  by the system only, as a saved network connection must be).
+- **Where it goes:** one of these folders (`SYSTEM_PLACES` in `device/updater/companion-update.py`):
+  - our own: `/usr/local/lib/companion/`, `/usr/local/lib/companion-tvbox/`;
+  - the system's, for settings each one adds to: `/etc/systemd/system/` (services, and changes to them in
+    `NAME.service.d/`), `/etc/systemd/system.conf.d/`, `/etc/systemd/journald.conf.d/`, `/etc/systemd/logind.conf.d/`,
+    `/etc/udev/rules.d/`, `/etc/udev/hwdb.d/` (key maps), `/etc/polkit-1/rules.d/`,
+    `/usr/lib/NetworkManager/system-connections/`, `/etc/NetworkManager/conf.d/`, `/etc/modprobe.d/` (kernel module
+    options), `/etc/sysctl.d/`, `/etc/tmpfiles.d/`, `/etc/alsa/conf.d/` (sound).
+- **In the system's folders, our file has "companion" in its name** (or its folder's: `companion-stage.service.d/`),
+  so a list can never name one of the operating system's own files. In our own folders any name will do.
+- **Somewhere else?** Add the folder to `SHARED_PLACES` (or `OWN_PLACES`, for a folder only we use) in
+  `device/updater/companion-update.py`, and say why in its comment. A device takes a new folder from the update after
+  the one that brings it (the updater that installs an update is the one already on the device), so add folders
+  before devices are sold where you can. A file that must change something the system already has (a line in
+  `config.txt`, the device's own settings file) is not a system file: that is a one-off step (below).
+
 ### Example: a new helper program for TV boxes
 
 1. Add the program as `tvbox/bin/companion-tvbox-example`, and make it executable (`chmod +x`).
