@@ -132,7 +132,7 @@ function render() {
   renderForms();
   renderBuilds();
   renderFoot();
-  if (state.job && state.job.state === "running" && !following) follow(state.job.id);
+  if (state.job && state.job.state === "running" && !state.job.auto && !following) follow(state.job.id);
 }
 
 // ----- what needs attention before anything else
@@ -169,6 +169,20 @@ function noticesFor(s) {
     }
   }
   for (const problem of s.problems || []) out.push({ tone: "warn", title: "GitHub did not answer everything", text: problem });
+  const job = s.job;
+  if (job && job.auto && (job.state === "running" || job.ago < 900)) {
+    const r = job.result || {};
+    if (job.state === "running") {
+      const step = job.steps.findIndex((st) => st.state === "running");
+      out.unshift({ tone: "info", title: `Publishing by itself: ${job.title}`, show: job.id,
+        text: `Its build is done, so the desk is ${step >= 0 ? job.steps[step].name.toLowerCase() : "working on it"} (step ${step + 1} of ${job.steps.length}).` });
+    } else if (job.state === "done") {
+      out.unshift({ tone: "good", title: r.draft ? `A draft of ${r.version} for ${r.label} was made by itself` : `${r.version} was published to ${r.label} by itself`,
+        text: r.draft ? "Devices do not see it yet: try it on your own device, then publish it from its card below." : "Devices find it within half a day.", show: job.id });
+    } else {
+      out.unshift({ tone: "bad", title: `${job.title} could not be published by itself`, text: job.error || "", show: job.id });
+    }
+  }
   return out;
 }
 
@@ -188,6 +202,9 @@ function renderNotices(list) {
             else load(false);
           } catch (error) { message.textContent = error.message; }
         } }, "Use this key"), message));
+    }
+    if (n.show) {
+      node.append(el("div", { class: "row" }, el("button", { class: "small quiet", type: "button", onclick: () => follow(n.show) }, "Show")));
     }
     if (n.pull) {
       const message = el("span", { class: "hint" });
@@ -305,14 +322,43 @@ function renderForms() {
 }
 
 // ----- the builds on GitHub
+function afterBuild(when, several) {
+  const them = several ? "them" : "it";
+  if (when === "draft") return `When ${several ? "they are" : "it is"} built, the desk makes ${several ? "drafts of them" : "a draft of it"} by itself, while it is open.`;
+  if (when === "release") return `When ${several ? "they are" : "it is"} built, the desk publishes ${them} to the devices by itself, while it is open.`;
+  return `When ${several ? "they are" : "it is"} built, publish ${them} from Builds.`;
+}
+
+function planFor(kind, version, system) {
+  return (state.plans || []).find((p) => p.kind === kind && p.version === version && !!p.system === !!system);
+}
+
+function planChip(plan, kind) {
+  const message = el("span", { class: "hint" });
+  const text = plan.job ? "Being published now" : plan.action === "draft" ? "Makes a draft when built" : "Publishes when built";
+  const cancel = plan.job ? null : el("button", { class: "link small", type: "button", onclick: async () => {
+    try {
+      await api("/api/plan", { method: "POST", body: { kind, version: plan.version, system: !!plan.system } });
+      load(false);
+    } catch (error) { message.textContent = error.message; }
+  } }, "Cancel");
+  return el("span", { class: "row" }, el("span", { class: `chip ${plan.action === "draft" ? "draft" : "run"}`, text }), cancel, message);
+}
+
 function renderBuilds() {
   const list = $("#builds");
-  if (!state.builds.length) {
+  const shown = new Set(state.builds.map((b) => `${b.kind}|${b.version}|${b.what === "system"}`));
+  const waiting = (state.plans || []).filter((p) => !shown.has(`${p.kind}|${p.version}|${!!p.system}`)).map((plan) =>
+    el("li", { class: "build" }, el("span", { class: "icon run" }, el("span", { class: "spinner", "aria-hidden": "true" })),
+      el("div", {}, el("div", { class: "title", text: `${plan.system ? "Whole-system update" : "Update"} ${plan.version} for ${state.labels[plan.kind]}` }),
+        el("div", { class: "meta", text: "Waiting for GitHub to start the build" })),
+      el("div", { class: "links" }, planChip(plan, plan.kind))));
+  if (!state.builds.length && !waiting.length) {
     list.replaceChildren(el("li", { class: "empty", text: state.checks && state.checks.login
       ? "No builds yet. Make an update above, and it appears here." : "Builds show here once GitHub can be reached." }));
     return;
   }
-  list.replaceChildren(...state.builds.map((build) => {
+  list.replaceChildren(...waiting, ...state.builds.map((build) => {
     let icon, chip, meta;
     if (build.status !== "completed") {
       icon = el("span", { class: "icon run" }, el("span", { class: "spinner", "aria-hidden": "true" }));
@@ -334,6 +380,7 @@ function renderBuilds() {
       if (update.published === "released") action = el("span", { class: "chip ok", text: "Released" });
       else if (update.published === "draft") action = el("span", { class: "chip draft", text: "Draft made" });
       else if (update.older) action = el("span", { class: "chip plain", text: "Older than what devices have" });
+      else if (planFor(update.kind, update.version, update.system)) action = planChip(planFor(update.kind, update.version, update.system), update.kind);
       else action = el("button", { class: "small", type: "button", onclick: () => openPublish({ run: build.id, artifact: update.artifact,
         kind: update.kind, version: update.version, system: update.system, size: update.size, what }) }, "Publish…");
       return el("div", { class: "update-row" },
@@ -343,8 +390,10 @@ function renderBuilds() {
     });
     const imageNote = build.what === "system" && build.conclusion === "success" && !build.updates.length
       ? el("div", { class: "muted small", text: "A card image only (its whole-system update was not asked for, or its 30 days have passed)." }) : null;
+    const plan = build.status !== "completed" ? planFor(build.kind, build.version, build.what === "system") : null;
     return el("li", { class: "build" }, icon,
-      el("div", {}, el("div", { class: "title" }, build.title, " ", chip), el("div", { class: "meta", text: meta })),
+      el("div", {}, el("div", { class: "title" }, build.title, " ", chip), el("div", { class: "meta", text: meta }),
+        plan ? planChip(plan, build.kind) : null),
       el("div", { class: "links" }, el("a", { href: build.url, target: "_blank", rel: "noopener", text: "On GitHub" })),
       updates.length || imageNote ? el("div", { class: "updates" }, updates, imageNote) : null);
   }));
@@ -369,7 +418,8 @@ $("#update-form").addEventListener("submit", async (event) => {
   const form = event.target;
   const kinds = [...form.querySelectorAll("input[name=kind]:checked")].map((i) => i.value);
   const os = form.querySelector("input[name=os]:checked").value;
-  const body = { kinds, version: form.version.value.trim(), notes: form.notes.value.trim() };
+  const body = { kinds, version: form.version.value.trim(), notes: form.notes.value.trim(),
+    when_built: form.querySelector("input[name=when]:checked").value };
   if (!kinds.length) return say("#update-message", "Choose which devices the update is for.", "bad");
   if (os) {
     body.os_packages = os === "upgrade" ? "upgrade" : $("#os-names").value.trim();
@@ -383,7 +433,7 @@ $("#update-form").addEventListener("submit", async (event) => {
   try {
     const started = await api("/api/update", { method: "POST", body });
     say("#update-message", `Building ${started.version} for ${started.started.map((k) => state.labels[k]).join(" and ")}. ` +
-      "It shows under Builds in a few seconds and takes about 15 minutes; you can close the desk meanwhile.", "good");
+      `It shows under Builds in a few seconds and takes about 15 minutes. ${afterBuild(started.when_built, started.started.length > 1)}`, "good");
     versionTouched.update = false;
     form.notes.value = "";
     fastUntil = Date.now() + 180000;
@@ -412,9 +462,10 @@ $("#system-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   say("#system-message", "Starting the build on GitHub…");
   try {
-    const started = await api("/api/system", { method: "POST", body: { kind, version: form.version.value.trim() } });
+    const started = await api("/api/system", { method: "POST", body: { kind, version: form.version.value.trim(),
+      when_built: form.querySelector("input[name=when]:checked").value } });
     say("#system-message", `Building a card image and the whole-system update ${started.version} for ${state.labels[kind]} ` +
-      "(about 25 minutes). It shows under Builds; publish it from there.", "good");
+      `(about 25 minutes). It shows under Builds. ${afterBuild(started.when_built, false)}`, "good");
     versionTouched.system = false;
     fastUntil = Date.now() + 180000;
     setTimeout(() => load(true), 4000);

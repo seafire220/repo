@@ -73,6 +73,7 @@ legend { padding: 0; margin-bottom: 4px; }
 .notice.bad { background: var(--bad-soft); border-color: transparent; }
 .notice.warn { background: var(--warn-soft); border-color: transparent; }
 .notice.info { background: var(--accent-soft); border-color: transparent; }
+.notice.good { background: var(--good-soft); border-color: transparent; }
 .notice strong { display: block; margin-bottom: 2px; }
 .notice code, pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
 .notice .row { margin-top: 8px; }

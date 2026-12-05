@@ -115,9 +115,12 @@ if m and method == "GET":
             if run["status"] == "queued":
                 run["status"] = "in_progress"
             elif run["status"] == "in_progress":
-                run.update(status="completed", conclusion="success", updated_at=now)
-                s["artifacts"][str(run["id"])] = [{"name": n, "size_in_bytes": 1234567, "expired": False,
-                                                   "expires_at": "2030-01-01T00:00:00Z"} for n in run.pop("makes")]
+                fails = run.pop("fails", False)
+                run.update(status="completed", conclusion="failure" if fails else "success", updated_at=now)
+                makes = run.pop("makes")
+                s["artifacts"][str(run["id"])] = [] if fails else [
+                    {"name": n, "size_in_bytes": 1234567, "expired": False, "expires_at": "2030-01-01T00:00:00Z"}
+                    for n in makes]
         done(json.dumps({"workflow_runs": s["runs"]}))
     if m.group(3) == "artifacts":
         done(json.dumps({"artifacts": s["artifacts"].get(m.group(2), [])}))
@@ -135,7 +138,8 @@ if m and method == "POST":
     s["runs"].insert(0, {"id": s["next"], "path": ".github/workflows/" + workflow, "name": NAMES[workflow],
                          "display_title": "%s %s" % (NAMES[workflow], v), "status": "queued", "conclusion": None,
                          "created_at": now, "run_started_at": now, "updated_at": now, "inputs": inputs,
-                         "html_url": "https://github.com/%s/actions/runs/%d" % (m.group(1), s["next"]), "makes": makes})
+                         "html_url": "https://github.com/%s/actions/runs/%d" % (m.group(1), s["next"]), "makes": makes,
+                         "fails": workflow in s.get("fail", [])})
     done()
 done(code=1, err="gh: unexpected call %s" % args)
 '''
@@ -357,6 +361,59 @@ class DeskTest(unittest.TestCase):
         self.assertIn("already have 2026.12.5", view["error"])
         self.assertEqual(len(self.github.calls("release", "create")), 1, "only the first, newer, update was released")
         self.assertEqual(self.desk.state(fresh=True)["kinds"]["pi"]["offered"]["version"], "2026.12.5")
+
+    def test_a_planned_draft_is_made_by_itself_once_built(self):
+        self.unsigned("2026.12.5")
+        started = self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5", "when_built": "draft"})
+        self.assertEqual(started["when_built"], "draft")
+        self.assertEqual([(p["kind"], p["version"], p["action"]) for p in self.desk.load_plans()],
+                         [("pi", "2026.12.5", "draft")])
+        self.assertEqual(self.desk.carry_out_plans(), [], "still building: nothing yet")
+        self.assertEqual(self.desk.state(fresh=True)["plans"][0]["version"], "2026.12.5", "the page shows the plan")
+        jobs = self.desk.carry_out_plans()
+        self.assertEqual(len(jobs), 1, "built: the draft is made")
+        view = self.wait(jobs[0])
+        self.assertEqual(view["state"], "done", view)
+        self.assertTrue(view["result"]["draft"])
+        self.desk.carry_out_plans()
+        self.assertEqual(self.desk.load_plans(), [], "carried out, and forgotten")
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["kinds"]["pi"]["drafts"][0]["version"], "2026.12.5")
+        self.assertIsNone(state["kinds"]["pi"]["offered"], "a draft only: devices see nothing yet")
+
+    def test_both_kinds_are_published_by_themselves_one_after_the_other(self):
+        self.unsigned("2026.12.5")
+        self.unsigned("2026.12.5", "tvbox")
+        self.desk.start_update({"kinds": ["pi", "tvbox"], "version": "2026.12.5", "when_built": "release"})
+        self.desk.carry_out_plans()
+        first = self.desk.carry_out_plans()
+        self.assertEqual(len(first), 1, "one publishing at a time")
+        self.assertEqual(self.wait(first[0])["state"], "done")
+        second = self.desk.carry_out_plans()
+        self.assertEqual(len(second), 1)
+        self.assertEqual(self.wait(second[0])["state"], "done")
+        self.desk.carry_out_plans()
+        self.assertEqual(self.desk.load_plans(), [])
+        creates = self.github.calls("release", "create")
+        self.assertEqual(sorted(c[4] for c in creates), [PI_REPO, TV_REPO])
+        self.assertTrue(all("--latest" in c for c in creates))
+        state = self.desk.state(fresh=True)
+        self.assertEqual([state["kinds"][k]["offered"]["version"] for k in ("pi", "tvbox")], ["2026.12.5", "2026.12.5"])
+
+    def test_a_plan_goes_when_its_build_fails_or_it_is_cancelled(self):
+        self.github.change(fail=["make-tvbox-update.yml"])
+        self.desk.start_update({"kinds": ["tvbox"], "version": "2026.12.5", "when_built": "release"})
+        self.desk.carry_out_plans()
+        self.assertEqual(self.desk.carry_out_plans(), [])
+        self.assertEqual(self.desk.load_plans(), [], "its build failed: nothing to publish")
+        self.assertEqual(self.github.calls("release", "create"), [])
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.6", "when_built": "draft"})
+        self.desk.cancel_plan({"kind": "pi", "version": "2026.12.6", "system": False})
+        self.assertEqual(self.desk.load_plans(), [])
+        with self.assertRaises(self.module.DeskError):
+            self.desk.cancel_plan({"kind": "pi", "version": "2026.12.6"})
+        with self.assertRaisesRegex(self.module.DeskError, "once it is built"):
+            self.desk.start_update({"kinds": ["pi"], "version": "2026.12.7", "when_built": "maybe"})
 
     def test_a_whole_system_update_is_built_with_a_card_image(self):
         self.desk.start_system({"kind": "tvbox", "version": "2026.12.5"})

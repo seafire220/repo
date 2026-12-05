@@ -59,6 +59,15 @@
           <textarea name="notes" rows="2" maxlength="1500" placeholder="Fixes and improvements."></textarea>
         </label>
       </div>
+      <fieldset>
+        <legend>When it is built</legend>
+        <div class="row">
+          <label class="check"><input type="radio" name="when" value="draft" checked> Make a draft to try first</label>
+          <label class="check"><input type="radio" name="when" value="release"> Publish it to the devices</label>
+          <label class="check"><input type="radio" name="when" value=""> Wait for me</label>
+        </div>
+        <span class="hint">The desk does it by itself while it is open. Closed, it carries on when you open it again.</span>
+      </fieldset>
       <details id="os">
         <summary>Operating-system packages <span class="hint">(rarely needed)</span></summary>
         <p class="muted small">For fixes to the operating system itself, such as security fixes. Devices keep a copy
@@ -105,6 +114,15 @@
           and the whole-system update from it (about 25 minutes). It then appears under Builds, to publish like any
           other.</p>
       </div>
+      <fieldset>
+        <legend>When it is built</legend>
+        <div class="row">
+          <label class="check"><input type="radio" name="when" value="draft" checked> Make a draft to try first</label>
+          <label class="check"><input type="radio" name="when" value="release"> Publish it to the devices</label>
+          <label class="check"><input type="radio" name="when" value=""> Wait for me</label>
+        </div>
+        <span class="hint">The desk does it by itself while it is open. Closed, it carries on when you open it again.</span>
+      </fieldset>
       <button type="submit">Build the whole-system update</button>
       <p class="message" id="system-message" role="status"></p>
     </form>

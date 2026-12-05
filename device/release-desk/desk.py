@@ -57,6 +57,8 @@ UPLOAD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.update$")
 MAX_UPLOAD = release.MAX_SYSTEM_UPDATE + 64 * 1024 * 1024
 MAX_BODY = 64 * 1024
 CACHE_SECONDS = 20
+WHEN_BUILT = ("draft", "release")       # what the desk does by itself once a build is done
+PLAN_DAYS = 2                           # a plan whose build never shows up is forgotten after this
 COPY_SECONDS = 300
 # What a copy of the project needs to run the desk itself; pulling changes to these means starting it again.
 DESK_FILES = ("device/release-desk/", "device/release.py", "device/ed25519.py")
@@ -109,9 +111,11 @@ def _not_found(error):
 class Job:
     """One publishing, followed by the page: its steps, what the release tool said, and how it ended."""
 
-    def __init__(self, title, steps):
+    def __init__(self, title, steps, auto=False):
         self.id = secrets.token_hex(6)
         self.title = title
+        self.auto = auto                # started by the desk itself, once a planned build was done
+        self.ended = None
         self.steps = [{"name": name, "state": "waiting"} for name in steps]
         self.lines = []
         self.state = "running"
@@ -141,12 +145,14 @@ class Job:
                     step["state"] = "done"
             self.state = "failed" if error else "done"
             self.error, self.result = error, result
+            self.ended = time.time()
 
     def view(self):
         with self.lock:
             return {"id": self.id, "title": self.title, "state": self.state, "steps": [dict(s) for s in self.steps],
-                    "lines": self.lines[-300:], "error": self.error, "result": self.result,
-                    "seconds": int(time.time() - self.started)}
+                    "lines": self.lines[-300:], "error": self.error, "result": self.result, "auto": self.auto,
+                    "seconds": int((self.ended or time.time()) - self.started),
+                    "ago": int(time.time() - self.ended) if self.ended else None}
 
 
 class Desk:
@@ -163,6 +169,9 @@ class Desk:
         self.lock = threading.Lock()
         self.cache = {}
         self.copy = None
+        self.plans_path = os.path.join(self.out, "desk-plans.json")
+        self.plans_lock = threading.RLock()
+        self.stop = threading.Event()
 
     def close(self):
         shutil.rmtree(self.uploads, ignore_errors=True)
@@ -358,7 +367,7 @@ class Desk:
         repositories = self.repositories()
         answer = {"checks": checks, "labels": LABELS, "kinds": {}, "images": {k: [] for k in IMAGE_TAGS},
                   "builds": [], "problems": [], "suggested": "", "copy": None,
-                  "job": self.job.view() if self.job else None, "out": self.out}
+                  "job": self.job.view() if self.job else None, "out": self.out, "plans": self.load_plans()}
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             copy = pool.submit(self.project_copy, fresh)
             if checks.get("gh") and checks.get("login"):
@@ -453,6 +462,7 @@ class Desk:
             raise DeskError("the notes are too long (1500 letters at most)")
         packages = " ".join(str(body.get("os_packages") or "").split())
         images = body.get("os_image") or {}
+        when = self.when_built(body)
         if packages and packages != "upgrade" and not all(PACKAGE.match(p) for p in packages.split()):
             raise DeskError("operating-system packages are 'upgrade', or package names such as: libfoo1 bar")
         all_inputs = {}
@@ -467,8 +477,10 @@ class Desk:
         self.check_new_version(version, kinds)
         for kind in kinds:
             self.dispatch(WORKFLOWS[("update", kind)], all_inputs[kind])
+        if when:
+            self.add_plans(kinds, version, False, when)
         self.forget()
-        return {"started": kinds, "version": version}
+        return {"started": kinds, "version": version, "when_built": when}
 
     def start_system(self, body):
         """Start a card-image build that also makes a whole-system update (the image goes on a draft release)."""
@@ -476,13 +488,124 @@ class Desk:
         if kind not in LABELS:
             raise DeskError("choose which devices the whole-system update is for")
         version = str(body.get("version") or "").strip()
+        when = self.when_built(body)
         self.check_new_version(version, [kind])
         inputs = {"version": version, "system_update": "true", "release": "draft"}
         if kind == "tvbox":
             inputs.update(board="x96-max-plus", screen="tv")
         self.dispatch(WORKFLOWS[("system", kind)], inputs)
+        if when:
+            self.add_plans([kind], version, True, when)
         self.forget()
-        return {"started": [kind], "version": version}
+        return {"started": [kind], "version": version, "when_built": when}
+
+    # ----- publishing by itself, once a build is done
+    @staticmethod
+    def when_built(body):
+        when = str(body.get("when_built") or "")
+        if when and when not in WHEN_BUILT:
+            raise DeskError("once it is built: make a draft, publish it, or wait")
+        return when
+
+    def load_plans(self):
+        with self.plans_lock:
+            try:
+                with open(self.plans_path, encoding="utf-8") as f:
+                    plans = json.load(f)
+            except (OSError, ValueError):
+                return []
+        return [p for p in plans if isinstance(p, dict) and p.get("kind") in LABELS and p.get("action") in WHEN_BUILT
+                and VERSION.match(str(p.get("version") or ""))] if isinstance(plans, list) else []
+
+    def save_plans(self, plans):
+        with self.plans_lock:
+            os.makedirs(self.out, exist_ok=True)
+            with open(self.plans_path + ".part", "w", encoding="utf-8") as f:
+                json.dump(plans, f, indent=1)
+            os.replace(self.plans_path + ".part", self.plans_path)
+
+    def add_plans(self, kinds, version, system, action):
+        made = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.plans_lock:
+            plans = [p for p in self.load_plans() if not (p["kind"] in kinds and p["version"] == version and
+                                                          bool(p.get("system")) == system)]
+            plans += [{"kind": kind, "version": version, "system": system, "action": action, "made": made}
+                      for kind in kinds]
+            self.save_plans(plans)
+
+    def cancel_plan(self, body):
+        with self.plans_lock:
+            plans = self.load_plans()
+            kept = [p for p in plans if not (p["kind"] == body.get("kind") and p["version"] == str(body.get("version"))
+                                             and bool(p.get("system")) == bool(body.get("system")))]
+            if len(kept) == len(plans):
+                raise DeskError("that is not planned any more", 404)
+            self.save_plans(kept)
+        return {"cancelled": True}
+
+    def carry_out_plans(self):
+        """Publish what a planned build made, once it is built: one at a time, and only while the desk is open
+        (signing needs this computer). A plan goes once it is carried out, if its build failed or never shows up,
+        or if what it would publish is there already. Returns the publishings it started."""
+        with self.plans_lock:
+            plans = self.load_plans()
+            if not plans:
+                return []
+            with self.lock:
+                busy = bool(self.job and self.job.state == "running")
+            builds = self.builds(fresh=True)
+            repositories = self.repositories()
+            started, kept = [], []
+            now = datetime.datetime.now(datetime.timezone.utc)
+            for plan in plans:
+                if plan.get("job"):
+                    with self.lock:
+                        job = self.jobs.get(plan["job"])
+                    if job and job.state == "running":
+                        kept.append(plan)
+                    continue                    # carried out (or the desk closed part-way: Builds still offers it)
+                what = "system" if plan.get("system") else "update"
+                build = next((b for b in builds if (b["what"], b["kind"], b["version"]) ==
+                              (what, plan["kind"], plan["version"])), None)
+                if not build or build["status"] != "completed":
+                    try:
+                        made = datetime.datetime.strptime(plan.get("made", ""), "%Y-%m-%dT%H:%M:%SZ").replace(
+                            tzinfo=datetime.timezone.utc)
+                    except ValueError:
+                        made = now
+                    if not build and now - made > datetime.timedelta(days=PLAN_DAYS):
+                        continue                # its build never showed up
+                    kept.append(plan)           # not started on GitHub yet, or still building
+                    continue
+                update = next((u for u in build["updates"] if (u["kind"], u["version"], u["system"]) ==
+                               (plan["kind"], plan["version"], bool(plan.get("system")))), None)
+                if build["conclusion"] != "success" or not update:
+                    continue                    # the build failed: nothing to publish
+                if any(r["version"] == plan["version"] and r["system"] == bool(plan.get("system"))
+                       for r in self.releases(repositories[plan["kind"]], fresh=True)):
+                    continue                    # published already
+                if busy:
+                    kept.append(plan)
+                    continue
+                try:
+                    job = self.start_publish({"run": build["id"], "artifact": update["artifact"],
+                                              "draft": plan["action"] == "draft", "auto": True})
+                except DeskError:
+                    continue
+                busy = True
+                plan["job"] = job["id"]
+                kept.append(plan)
+                started.append(job)
+            self.save_plans(kept)
+        return started
+
+    def watch(self, interval=45):
+        """Carry out plans every `interval` seconds, until the desk closes."""
+        while not self.stop.wait(interval):
+            try:
+                self.carry_out_plans()
+            except Exception:           # GitHub out of reach for a while: the next look tries again
+                pass
 
     # ----- publishing
     def start_publish(self, body):
@@ -519,7 +642,7 @@ class Desk:
             raise DeskError("choose an update to publish")
         steps += ["Check it, and sign it with your key", "Make a draft release (devices do not see it)" if draft
                   else "Release it to the devices"]
-        job = Job(title, steps)
+        job = Job(title, steps, auto=bool(body.get("auto")))
         with self.lock:
             self.job = self.jobs[job.id] = job
         threading.Thread(target=self._publish, args=(job, source, notes, draft), daemon=True).start()
@@ -734,7 +857,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = self.body()
             actions = {"/api/update": desk.start_update, "/api/system": desk.start_system,
                        "/api/publish": desk.start_publish, "/api/release": desk.release_action,
-                       "/api/key": desk.set_key, "/api/reveal": desk.reveal,
+                       "/api/key": desk.set_key, "/api/reveal": desk.reveal, "/api/plan": desk.cancel_plan,
                        "/api/pull": lambda _: desk.get_latest()}
             if parts.path == "/api/quit":
                 self.answer(200, {"closing": True})
@@ -791,11 +914,13 @@ def main(argv=None):
           "own Close button) stops the desk.", flush=True)
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, (address,)).start()
+    threading.Thread(target=desk.watch, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        desk.stop.set()
         server.server_close()
         desk.close()
     print("The release desk is closed.")
