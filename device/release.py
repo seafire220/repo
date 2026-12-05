@@ -843,12 +843,24 @@ def prepare_release(source, key=DEFAULT_KEY, notes=None, out=None, artifact=None
     return info
 
 
-def create_release(info, draft=False):
+TEST_BUILD = re.compile(r" \(test build from ([A-Za-z0-9._/-]+)\)$")
+
+
+def create_release(info, draft=False, test_from=None):
     """The second half: a release of the update repository its kind of device looks in, holding the two signed
-    files: the latest release, which devices find, or a draft, which they do not see. Returns its address."""
+    files: the latest release, which devices find, or a draft, which they do not see. `test_from` (a branch other
+    than main) makes it a test build: a draft only, marked as one in its title, for trying on your own device.
+    Returns its address."""
     title = "%s%s" % (info["version"], " (whole system)" if info["system"] else "")
     body = (info["notes"] or "Fixes and improvements.") + "\n\nFor %s. Signed with the maker's key; devices check " \
         "the signature themselves." % info["label"]
+    if test_from:
+        if not draft:
+            raise ReleaseError("a test build from a branch can only be a draft: merge the branch into main, then "
+                               "build from main to release it")
+        title += " (test build from %s)" % test_from
+        body = ("A test build from the branch %s, for trying on your own device before the branch is merged. Not for "
+                "the devices: the release desk will not publish it.\n\n" % test_from) + body
     out = _gh_run(["release", "create", info["tag"], "--repo", info["repository"], "--title", title, "--notes", body] +
                   (["--draft"] if draft else ["--latest"]) + info["files"])
     found = re.search(r"https://github\.com/\S+", out or "")

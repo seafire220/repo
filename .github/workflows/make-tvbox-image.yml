@@ -118,6 +118,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Make the release now, as a draft (so a merge while this builds cannot stop it later)
+        id: draft
+        if: inputs.release != 'none'
+        env:
+          TAG: tvbox-image-${{ inputs.version }}
+          TITLE: TV box image ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v gh >/dev/null || sudo apt-get install -y -q gh
+          device/release-draft.sh start "$TAG" "$TITLE"
+
       - name: Install the tools
         run: |
           sudo apt-get update -q
@@ -304,8 +315,12 @@ jobs:
             exit 1
           fi
           if [ -n "$existing" ]; then
-            # Another board's image of this version is already on the draft: add this one beside it.
+            # The draft this build made when it started (or another board's of this version): add this image to it.
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "$file" "$file.sha256"
+            "$GITHUB_WORKSPACE/device/release-draft.sh" notes "$tag" notes.md
+            if [ "$MODE" = publish ] && ! gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false; then
+              echo "::warning::GitHub did not let this build publish $tag (a change to the build workflows reached main while it built?). The draft has everything: publish it on GitHub, from the release's Edit page."
+            fi
           else
             flags="--draft"
             if [ "$MODE" = publish ]; then flags=""; fi
@@ -313,3 +328,10 @@ jobs:
                 --title "TV box image $VERSION" --notes-file notes.md --latest=false $flags "$file" "$file.sha256"
           fi
           echo "### TV box image $VERSION ($file): release $tag ($MODE)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: If the build failed, take away the empty draft it made
+        if: failure() && steps.draft.outputs.made == 'true'
+        env:
+          TAG: tvbox-image-${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: device/release-draft.sh drop-if-empty "$TAG"

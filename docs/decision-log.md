@@ -1287,3 +1287,22 @@ rejected. Settled entries are not reopened without new evidence.
 - Rejected: a hosted website (above); a desktop app built with a toolkit (more to install and keep working on
   three systems, for what a browser already does); signing on GitHub with the key as a secret (the key must never
   be on GitHub).
+
+## D-082 — Branches: tests on every branch, test builds for the owner's device, image releases made at the start
+
+- Date: 2026-12-05
+- Decision: work can be done on a branch and merged into `main` once right; devices only ever get builds from
+  `main`. Three parts. **Tests** (`.github/workflows/tests.yml`) run the core service's tests, the screen program's
+  tests and licence list, and a parse of every script, on every push to any branch (documents-only pushes
+  skipped); the try-on-a-computer and Character Studio checks run on every branch too. **The release desk's Build
+  from** builds a branch as a *test build*: once built it becomes a draft titled "(test build from *branch*)", which
+  the desk never publishes to devices (no button, and refused if asked); the owner tries it on their own device,
+  then the branch is merged and built from `main`. **Card-image builds make their draft release in their first
+  minute** (`device/release-draft.sh`), while `main` is still the commit being built, and only add files at the end.
+- Why the last: a build's own token is refused when it makes a release naming a commit whose build workflows differ
+  from `main`'s, which is what a merge (or a push) of workflow changes during a build caused on 2026-11-29. Made at
+  the start, the release no longer depends on when merges happen. Publishing at once (the rarely used mode) can
+  still be refused at the end; the draft then has everything and the owner publishes it by hand.
+- Rejected: a check that blocks merges while builds run (merges should not have to wait on builds); test builds
+  published to a separate "test" update repository (one more repository to look after, for a device that can take
+  a file from its settings page anyway).

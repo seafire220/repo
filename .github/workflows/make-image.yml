@@ -84,6 +84,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Make the release now, as a draft (so a merge while this builds cannot stop it later)
+        id: draft
+        if: inputs.release != 'none'
+        env:
+          TAG: device-image-${{ inputs.version }}
+          TITLE: Device image ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v gh >/dev/null || sudo apt-get install -y -q gh
+          device/release-draft.sh start "$TAG" "$TITLE"
+
       - name: Install the tools
         run: |
           sudo apt-get update -q
@@ -229,7 +240,9 @@ jobs:
             # replacing a file of the same name.
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "$STEM.img.xz" "$STEM.img.xz.sha256"
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-            if [ "$MODE" = publish ]; then gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false; fi
+            if [ "$MODE" = publish ] && ! gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false; then
+              echo "::warning::GitHub did not let this build publish $tag (a change to the build workflows reached main while it built?). The draft has everything: publish it on GitHub, from the release's Edit page."
+            fi
           else
             flags="--draft"
             if [ "$MODE" = publish ]; then flags=""; fi
@@ -239,6 +252,13 @@ jobs:
                 "$STEM.img.xz" "$STEM.img.xz.sha256"
           fi
           echo "### Device image $VERSION ($STEM.img.xz): release $tag ($MODE)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: If the build failed, take away the empty draft it made
+        if: failure() && steps.draft.outputs.made == 'true'
+        env:
+          TAG: device-image-${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: device/release-draft.sh drop-if-empty "$TAG"
 
   sources:
     # The source code of the image's operating-system packages, on the image's release (docs/34-licences.md).

@@ -8,7 +8,7 @@ name: Character Studio on Windows, macOS and Linux
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ["**"]          # every branch, so a branch is checked before it is merged
     paths:
       - "studio/**"
       - "core/companion/package.py"

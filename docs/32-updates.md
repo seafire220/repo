@@ -149,6 +149,8 @@ your browser:
 - **Builds:** each GitHub build, step by step. **Publish…** on a built one asks only **Publish to the devices** or
   **Make a draft to try first**, then shows it being downloaded, checked, signed and released. **Show the file**
   finds the signed update, to choose on your own device's settings page.
+- **Build from:** `main` (what devices get), or a branch for a test build ("Working on a branch", below): a draft,
+  marked as a test build, for your own device only.
 - **Whole-system update** and **By hand** (an update file you already have, released the same way), folded away
   until needed.
 
@@ -221,6 +223,29 @@ python3 device/release.py build --version 2026.12.1 --stage-binary stage/target/
 It refuses to sign with a key that doesn't match `device/config/update-key.pem`, because devices would refuse that update.
 
 **Python packages and models.** If a version needs a new Python package, add `--requirements FILE --wheels DIR`. The wheels must be built for 64-bit ARM, and they install from the update itself, never from the internet. To ship a new model, use `--models DIR`.
+
+## Working on a branch
+
+Changes can be made on a branch of the project (not `main`) and merged into `main` once they are right. Devices
+only ever get what is built from `main`, so nothing on a branch can reach them.
+
+- **Tests run on every branch.** Every push to any branch runs **Tests** on GitHub (the core service with the
+  updaters and the release tools, the screen program, its licence list, and that every script parses), and the
+  "try it on a computer" and Character Studio checks when their files change. A branch's page on GitHub (or its
+  pull request) shows a tick or a cross for each.
+- **A test build, for your own device.** In the release desk, **Build from** the branch. Once built, it becomes a
+  draft in the right update repository, titled "… (test build from *branch*)". Try it on your own device (**Show
+  the file**, then the device's settings page, Device → Software → choose an update file). The desk never publishes
+  a test build to devices: it offers no button for it, and refuses if asked. Delete it when done.
+- **Then merge it into `main`** (Claude does, when you say so, or you press **Merge** on its pull request on
+  GitHub), and build from `main` as usual.
+
+**Merges while a card image builds.** A card-image build makes its draft release in its first minute, while
+`main` is still the commit it builds, and only adds its files to it at the end (`device/release-draft.sh`). So a
+merge while it builds, even one that changes the build workflows, cannot stop its release. (Made at the end, as
+before 2026-12-05, GitHub refused it: "Resource not accessible by integration".) Only a build told to publish at
+once may then be refused that last step; its draft has everything, so publish it on GitHub (the release's Edit
+page). A build that fails takes away the empty draft it made.
 
 ## Operating-system packages and one-off steps
 

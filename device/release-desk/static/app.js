@@ -280,11 +280,14 @@ function draftRow(kind, draft) {
       button.disabled = false;
     }
   };
-  const publish = el("button", { class: "small", type: "button", onclick: () => act("publish", publish) }, "Publish to the devices");
+  const publish = draft.test_from || draft.older ? null
+    : el("button", { class: "small", type: "button", onclick: () => act("publish", publish) }, "Publish to the devices");
   const remove = el("button", { class: "small danger", type: "button", onclick: () => act("delete", remove) }, "Delete");
   return el("li", {},
     el("div", { class: "what" }, el("strong", { text: draft.version }), " ", el("span", { class: "chip draft", text: "Draft" }), " ",
       draft.system ? kindChip(true) : null,
+      draft.test_from ? el("span", { class: "chip test", text: `Test build from ${draft.test_from}` }) : null,
+      draft.older && !draft.test_from ? el("span", { class: "chip plain", text: "Older than what devices have" }) : null,
       el("div", { class: "muted small", text: `Made ${when(draft.date)}${draft.notes ? " · " + draft.notes : ""}` }), message),
     el("div", { class: "actions" }, publish,
       draft.local ? el("button", { class: "small quiet", type: "button", onclick: () => reveal(draft.local, message) }, "Show the file") : null,
@@ -300,7 +303,28 @@ async function reveal(path, message) {
 }
 
 // ----- the forms: suggested versions, the images packages are worked out against
+function renderBranches() {
+  const select = $("#update-branch");
+  const chosen = select.value || "main";
+  const branches = (state.branches && state.branches.length) ? state.branches : ["main"];
+  select.replaceChildren(...branches.map((name) => el("option", { value: name,
+    text: name === "main" ? "main, for the devices" : `${name}, a test build for your own device` })));
+  select.value = branches.includes(chosen) ? chosen : "main";
+  branchChosen();
+}
+
+function branchChosen() {
+  const test = $("#update-branch").value !== "main";
+  const release = $("#update-form input[name=when][value=release]");
+  release.disabled = test;
+  if (test && release.checked) $("#update-form input[name=when][value=draft]").checked = true;
+  $("#update-form .hint#branch-hint").textContent = test
+    ? "A test build: once built it becomes a draft, marked as a test build, for trying on your own device. The desk never publishes it to devices; merge the branch into main, then build from main."
+    : "main is what devices get. Another branch makes a test build: a draft for trying on your own device, which the desk never publishes to devices.";
+}
+
 function renderForms() {
+  renderBranches();
   if (!versionTouched.update) $("#update-version").value = state.suggested || "";
   if (!versionTouched.system) $("#system-version").value = state.suggested || "";
   const box = $("#os-images");
@@ -382,7 +406,8 @@ function renderBuilds() {
       else if (update.older) action = el("span", { class: "chip plain", text: "Older than what devices have" });
       else if (planFor(update.kind, update.version, update.system)) action = planChip(planFor(update.kind, update.version, update.system), update.kind);
       else action = el("button", { class: "small", type: "button", onclick: () => openPublish({ run: build.id, artifact: update.artifact,
-        kind: update.kind, version: update.version, system: update.system, size: update.size, what }) }, "Publish…");
+        kind: update.kind, version: update.version, system: update.system, size: update.size, what,
+        test: build.branch && build.branch !== "main" ? build.branch : "" }) }, build.branch && build.branch !== "main" ? "Make a test draft…" : "Publish…");
       return el("div", { class: "update-row" },
         el("div", {}, el("strong", { text: what }), el("div", { class: "muted small",
           text: `${size(update.size)}${update.expires ? ` · kept on GitHub until ${new Date(update.expires).toLocaleDateString([], { day: "numeric", month: "short" })}` : ""}` })),
@@ -391,8 +416,10 @@ function renderBuilds() {
     const imageNote = build.what === "system" && build.conclusion === "success" && !build.updates.length
       ? el("div", { class: "muted small", text: "A card image only (its whole-system update was not asked for, or its 30 days have passed)." }) : null;
     const plan = build.status !== "completed" ? planFor(build.kind, build.version, build.what === "system") : null;
+    const branch = build.branch && build.branch !== "main"
+      ? el("span", { class: "chip test", text: `Test build from ${build.branch}` }) : null;
     return el("li", { class: "build" }, icon,
-      el("div", {}, el("div", { class: "title" }, build.title, " ", chip), el("div", { class: "meta", text: meta }),
+      el("div", {}, el("div", { class: "title" }, build.title, " ", chip, " ", branch), el("div", { class: "meta", text: meta }),
         plan ? planChip(plan, build.kind) : null),
       el("div", { class: "links" }, el("a", { href: build.url, target: "_blank", rel: "noopener", text: "On GitHub" })),
       updates.length || imageNote ? el("div", { class: "updates" }, updates, imageNote) : null);
@@ -419,7 +446,7 @@ $("#update-form").addEventListener("submit", async (event) => {
   const kinds = [...form.querySelectorAll("input[name=kind]:checked")].map((i) => i.value);
   const os = form.querySelector("input[name=os]:checked").value;
   const body = { kinds, version: form.version.value.trim(), notes: form.notes.value.trim(),
-    when_built: form.querySelector("input[name=when]:checked").value };
+    when_built: form.querySelector("input[name=when]:checked").value, branch: $("#update-branch").value };
   if (!kinds.length) return say("#update-message", "Choose which devices the update is for.", "bad");
   if (os) {
     body.os_packages = os === "upgrade" ? "upgrade" : $("#os-names").value.trim();
@@ -432,7 +459,7 @@ $("#update-form").addEventListener("submit", async (event) => {
   say("#update-message", "Starting the build on GitHub…");
   try {
     const started = await api("/api/update", { method: "POST", body });
-    say("#update-message", `Building ${started.version} for ${started.started.map((k) => state.labels[k]).join(" and ")}. ` +
+    say("#update-message", `Building ${started.version}${started.branch && started.branch !== "main" ? ` (a test build from ${started.branch})` : ""} for ${started.started.map((k) => state.labels[k]).join(" and ")}. ` +
       `It shows under Builds in a few seconds and takes about 15 minutes. ${afterBuild(started.when_built, started.started.length > 1)}`, "good");
     versionTouched.update = false;
     form.notes.value = "";
@@ -446,6 +473,7 @@ $("#update-form").addEventListener("submit", async (event) => {
 });
 
 $("#update-version").addEventListener("input", () => { versionTouched.update = true; });
+$("#update-branch").addEventListener("change", branchChosen);
 $("#system-version").addEventListener("input", () => { versionTouched.system = true; });
 document.querySelectorAll("#update-form input[name=os]").forEach((radio) => radio.addEventListener("change", () => {
   const chosen = document.querySelector("#update-form input[name=os]:checked").value;
@@ -515,6 +543,12 @@ function openPublish(source) {
   $("#pd-explain").textContent = source.system
     ? `Publishing sends this whole-system update to ${devices}: each finds it within half a day, then replaces its system at night (several minutes and a few restarts), keeping its own data and settings. A draft lets you try it on your own device first.`
     : `Publishing sends it to ${devices}: they find it within half a day and install it at night, or straight away from Install on their settings page. A draft lets you try it on your own device first.`;
+  if (source.test) {
+    $("#pd-title").textContent = `Test draft of ${source.version}`;
+    $("#pd-explain").textContent = `A test build from the branch ${source.test}: it becomes a draft, for trying on your own device (Show the file, then choose it on the device's settings page). Devices never see it, and the desk will not publish it; merge the branch into main and build from main to release it.`;
+  }
+  $("#pd-live").hidden = !!source.test;
+  $("#pd-draft").textContent = source.test ? "Make the test draft" : "Make a draft to try first";
   $("#pd-ask").hidden = false;
   $("#pd-follow").hidden = true;
   $("#pd-live").disabled = $("#pd-draft").disabled = false;
@@ -581,7 +615,9 @@ function renderResult(job) {
   const r = job.result;
   const devices = r.label;
   const parts = [el("p", {}, el("strong", { text: r.draft ? `A draft of ${r.version} is ready.` : `${r.version} is released.` }))];
-  if (r.draft) {
+  if (r.test_from) {
+    parts.push(el("p", { text: `A test build from the branch ${r.test_from}. To try it on your own device: open its settings page, choose Device → Software → choose an update file, and pick the signed file (Show the file). It is never published to devices: when the branch is right, merge it into main and build from main.` }));
+  } else if (r.draft) {
     parts.push(el("p", { text: `Devices do not see drafts. To try it on your own device: open its settings page, choose Device → Software → choose an update file, and pick the signed file (Show the file). When you are happy with it, publish it from "On the devices now".` }));
   } else {
     parts.push(el("p", { text: `${devices} find it within half a day and install it at night (or straight away from Install on their settings page).` }));

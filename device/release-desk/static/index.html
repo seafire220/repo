@@ -39,9 +39,9 @@
 
   <section class="card" id="make" aria-labelledby="make-title">
     <h2 id="make-title">Make an update</h2>
-    <p class="muted">GitHub builds it from the project as it is on GitHub when you press Build (its main branch, with
-      everything Claude has pushed), and runs every test first (about 15 minutes). There is nothing to upload, and
-      nothing reaches a device until it is published.</p>
+    <p class="muted">GitHub builds it from the project as it is on GitHub when you press Build: its main branch, with
+      everything Claude has pushed (or a branch you choose, for a test build). It runs every test first (about 15
+      minutes). There is nothing to upload, and nothing reaches a device until it is published.</p>
     <form id="update-form" novalidate>
       <fieldset>
         <legend>For</legend>
@@ -50,6 +50,11 @@
           <label class="check"><input type="checkbox" name="kind" value="tvbox" checked> TV boxes</label>
         </div>
       </fieldset>
+      <label class="narrow">Build from
+        <select name="branch" id="update-branch"><option value="main">main, for the devices</option></select>
+        <span class="hint" id="branch-hint">main is what devices get. Another branch makes a test build: a draft
+          for trying on your own device, which the desk never publishes to devices.</span>
+      </label>
       <div class="form-grid">
         <label>Version
           <input name="version" id="update-version" inputmode="decimal" autocomplete="off" required

@@ -402,6 +402,57 @@ svg .lane{font-size:14px;font-weight:600;fill:var(--cobalt)}
   </div>
 </section>
 
+<section class="band sec" aria-labelledby="branch">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="branch">Work on a branch can be tried before it reaches the devices</h2>
+      <p>Devices only ever get what is built from main. A branch is tested on every push, and a test build of it goes
+        only on your own device until the branch is merged.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1180 260" role="img" aria-label="Working on a branch: Claude works on a branch; tests run on every push; the release desk makes a test build from the branch, which becomes a test draft for your own device only; you try it; if it works the branch is merged into main, built from main, and released to the devices.">
+          <text class="lane" x="10" y="20">On a branch</text>
+          <rect class="bx" x="10" y="34" width="210" height="70" rx="10"/>
+          <text class="t" x="115" y="64" text-anchor="middle">Claude works on it</text>
+          <text class="s" x="115" y="86" text-anchor="middle">pushed to the branch</text>
+          <path class="l" d="M220,69 H264" marker-end="url(#m)"/>
+          <rect class="bx" x="270" y="34" width="180" height="70" rx="10"/>
+          <text class="t" x="360" y="64" text-anchor="middle">Tests run</text>
+          <text class="s" x="360" y="86" text-anchor="middle">on GitHub, every push</text>
+          <path class="l" d="M450,69 H494" marker-end="url(#m)"/>
+          <rect class="bx" x="500" y="34" width="200" height="70" rx="10"/>
+          <text class="t" x="600" y="64" text-anchor="middle">A test build</text>
+          <text class="s" x="600" y="86" text-anchor="middle">Build from: the branch</text>
+          <path class="l" d="M700,69 H744" marker-end="url(#m)"/>
+          <rect class="bz" x="750" y="34" width="200" height="70" rx="10"/>
+          <text class="t" x="850" y="64" text-anchor="middle">A test draft</text>
+          <text class="s" x="850" y="86" text-anchor="middle">never offered to devices</text>
+          <path class="l" d="M950,69 H994" marker-end="url(#m)"/>
+          <rect class="bx" x="1000" y="34" width="170" height="70" rx="10"/>
+          <text class="t" x="1085" y="64" text-anchor="middle">You try it</text>
+          <text class="s" x="1085" y="86" text-anchor="middle">on your own device</text>
+          <path class="l lg" d="M1085,104 V164" marker-end="url(#mg)"/>
+          <text class="a ag" x="1095" y="140">it works</text>
+          <text class="lane" x="10" y="160">On main</text>
+          <rect class="bx" x="1000" y="170" width="170" height="70" rx="10"/>
+          <text class="t" x="1085" y="210" text-anchor="middle">Merged into main</text>
+          <path class="l" d="M1000,205 H956" marker-end="url(#m)"/>
+          <rect class="bx" x="750" y="170" width="200" height="70" rx="10"/>
+          <text class="t" x="850" y="200" text-anchor="middle">Build from main</text>
+          <text class="s" x="850" y="222" text-anchor="middle">as usual</text>
+          <path class="l" d="M750,205 H706" marker-end="url(#m)"/>
+          <rect class="bg" x="500" y="170" width="200" height="70" rx="10"/>
+          <text class="tg" x="600" y="210" text-anchor="middle">Released to devices</text>
+          <text class="a" x="10" y="200">Devices only ever get builds from main.</text>
+        </svg>
+      </div>
+      <figcaption>A card-image build makes its draft release in its first minute, while main is still the commit it
+        builds, and only adds its files at the end, so merging while it builds cannot stop it.</figcaption>
+    </figure>
+  </div>
+</section>
+
 <section class="band sec" aria-labelledby="fails">
   <div class="wrap">
     <div class="head">

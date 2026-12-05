@@ -1,0 +1,67 @@
+name: Tests
+
+# Every test of the device's software, on every push to any branch, so a branch is checked before it is merged
+# into main (docs/32-updates.md, "Working on a branch"): the core service's tests (the updater, the start-up
+# updater, the release tool and the release desk among them), the screen program's tests and its licence list,
+# and that every shell script parses. Make an update runs the same tests before it builds anything. A push that
+# changes only documents is not tested, and a newer push to a branch stops the older one's run.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: The core service, the updaters and the release tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test them
+        run: |
+          python3 -m pip install --quiet aiohttp numpy pillow qrcode anthropic
+          cd core && python3 -m unittest discover -s tests
+
+      - name: Every shell script parses
+        run: |
+          for f in $(git ls-files '*.sh' '*.command') device/system-update/companion-system-update \
+              device/system-update/initramfs-hook device/system-update/initramfs-premount; do
+            bash -n "$f" || { echo "::error file=$f::$f does not parse"; exit 1; }
+          done
+
+  stage:
+    name: The screen program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            stage/target
+          key: stage-tests-${{ runner.os }}-${{ hashFiles('stage/Cargo.lock') }}
+
+      - name: Test it
+        run: cd stage && cargo test --release
+
+      - name: Its licence list matches its libraries
+        run: python3 stage/tools/notices.py --check

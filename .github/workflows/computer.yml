@@ -9,7 +9,7 @@ name: The device's software on a computer
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ["**"]          # every branch, so a branch is checked before it is merged
     paths:
       - "device/try-on-a-computer.sh"
       - "stage/**"

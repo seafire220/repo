@@ -63,6 +63,7 @@ if args[:2] == ["release", "create"]:
     files = [a for a in args[args.index("--notes") + 2:] if a not in ("--draft", "--latest")]
     s["next"] += 1
     item = {"id": s["next"], "tag_name": tag, "draft": draft, "body": args[args.index("--notes") + 1],
+            "name": args[args.index("--title") + 1],
             "created_at": now, "published_at": None if draft else now, "latest": not draft,
             "html_url": "https://github.com/%s/releases/%s" % (repo, "untagged-%d" % s["next"] if draft else "tag/" + tag),
             "assets": [{"name": os.path.basename(f)} for f in files]}
@@ -108,7 +109,12 @@ if m:
     if method == "DELETE":
         items.remove(item)
         done()
-m = re.fullmatch(r"repos/([^/]+/[^/]+)/actions/runs(?:/(\d+)/(artifacts|jobs))?", target)
+if re.fullmatch(r"repos/([^/]+/[^/]+)/branches", target) and method == "GET":
+    done(json.dumps([{"name": b} for b in s.get("branches", ["main"])]))
+m = re.fullmatch(r"repos/([^/]+/[^/]+)/actions/runs(?:/(\d+)(?:/(artifacts|jobs))?)?", target)
+if m and method == "GET" and m.group(2) and not m.group(3):
+    run = next((r for r in s["runs"] if str(r["id"]) == m.group(2)), None)
+    done(json.dumps(run) if run else "", code=0 if run else 1, err="" if run else "gh: Not Found (HTTP 404)")
 if m and method == "GET":
     if m.group(2) is None:
         for run in s["runs"]:          # each look moves a build on: queued, then building, then built
@@ -138,6 +144,7 @@ if m and method == "POST":
     s["runs"].insert(0, {"id": s["next"], "path": ".github/workflows/" + workflow, "name": NAMES[workflow],
                          "display_title": "%s %s" % (NAMES[workflow], v), "status": "queued", "conclusion": None,
                          "created_at": now, "run_started_at": now, "updated_at": now, "inputs": inputs,
+                         "head_branch": fields.get("ref", "main"),
                          "html_url": "https://github.com/%s/actions/runs/%d" % (m.group(1), s["next"]), "makes": makes,
                          "fails": workflow in s.get("fail", [])})
     done()
@@ -348,6 +355,14 @@ class DeskTest(unittest.TestCase):
         self.github.save(state)
         old = next(b for b in self.desk.state(fresh=True)["builds"] if b["id"] == 77)
         self.assertTrue(old["updates"][0]["older"])
+        state = self.github.load()                 # an old draft, left from before
+        state["releases"][PI_REPO].append({"id": 5, "tag_name": "v2026.12.1", "draft": True, "name": "2026.12.1",
+                                           "body": "Old.", "assets": [{"name": "companion-2026.12.1.update"}]})
+        self.github.save(state)
+        drafts = self.desk.state(fresh=True)["kinds"]["pi"]["drafts"]
+        self.assertTrue(next(d for d in drafts if d["version"] == "2026.12.1")["older"], "older than what devices have")
+        with self.assertRaisesRegex(self.module.DeskError, "already have 2026.12.5"):
+            self.desk.release_action({"kind": "pi", "id": 5, "action": "publish"})
         with self.assertRaisesRegex(self.module.DeskError, "already have 2026.12.5"):
             self.desk.start_publish({"run": 77, "artifact": "companion-2026.11.29.3-system-unsigned"})
         # A file chosen by hand says its version only once it is signed: refused then, with nothing released.
@@ -414,6 +429,41 @@ class DeskTest(unittest.TestCase):
             self.desk.cancel_plan({"kind": "pi", "version": "2026.12.6"})
         with self.assertRaisesRegex(self.module.DeskError, "once it is built"):
             self.desk.start_update({"kinds": ["pi"], "version": "2026.12.7", "when_built": "maybe"})
+
+    def test_a_branch_makes_a_test_build_that_never_reaches_the_devices(self):
+        self.github.change(branches=["main", "fix-wifi"])
+        self.unsigned("2026.12.5")
+        with self.assertRaisesRegex(self.module.DeskError, "only become a draft"):
+            self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5", "branch": "fix-wifi",
+                                    "when_built": "release"})
+        with self.assertRaisesRegex(self.module.DeskError, "no branch"):
+            self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5", "branch": "no-such-branch"})
+        started = self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5", "branch": "fix-wifi",
+                                          "when_built": "draft"})
+        self.assertEqual(started["branch"], "fix-wifi")
+        self.assertIn("ref=fix-wifi", self.github.calls("api", "-X", "POST")[-1], "built from the branch")
+        self.desk.carry_out_plans()
+        jobs = self.desk.carry_out_plans()
+        view = self.wait(jobs[0])
+        self.assertEqual(view["state"], "done", view)
+        self.assertEqual(view["result"]["test_from"], "fix-wifi")
+        create = self.github.calls("release", "create")[-1]
+        self.assertIn("--draft", create)
+        self.assertEqual(create[create.index("--title") + 1], "2026.12.5 (test build from fix-wifi)")
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["branches"], ["main", "fix-wifi"])
+        draft = state["kinds"]["pi"]["drafts"][0]
+        self.assertEqual(draft["test_from"], "fix-wifi")
+        self.assertEqual(draft["notes"], "Kinder greetings", "only what changed, not the line saying it is a test")
+        build = next(b for b in state["builds"] if b["version"] == "2026.12.5")
+        self.assertEqual(build["branch"], "fix-wifi")
+        with self.assertRaisesRegex(self.module.DeskError, "test build from the branch fix-wifi"):
+            self.desk.release_action({"kind": "pi", "id": draft["id"], "action": "publish"})
+        with self.assertRaisesRegex(self.module.DeskError, "only become a draft"):
+            self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.5-unsigned"})
+        self.assertIsNone(self.desk.state(fresh=True)["kinds"]["pi"]["offered"], "devices never saw it")
+        self.desk.release_action({"kind": "pi", "id": draft["id"], "action": "delete"})
+        self.assertEqual(self.desk.state(fresh=True)["kinds"]["pi"]["drafts"], [])
 
     def test_a_whole_system_update_is_built_with_a_card_image(self):
         self.desk.start_system({"kind": "tvbox", "version": "2026.12.5"})
@@ -538,6 +588,146 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(json.loads(payload)["started"], ["pi"])
         status, _ = self.ask("POST", "/api/reveal", {"path": "/etc/passwd"})
         self.assertEqual(status, 400, "only signed updates are shown")
+
+
+FAKE_GH_RELEASES = r"""import json, os, sys
+args = sys.argv[1:]
+path = os.environ["GH_FAKE_STATE"]
+with open(path) as f:
+    s = json.load(f)
+s.setdefault("calls", []).append(args)
+
+
+def done(text=None, code=0):
+    with open(path, "w") as f:
+        json.dump(s, f)
+    if text is not None:
+        print(text)
+    sys.exit(code)
+
+
+rest, method = args[1:], "GET"
+if rest[0] == "-X":
+    method, rest = rest[1], rest[2:]
+target = rest[0].split("?")[0]
+if method == "GET" and target.endswith("/releases"):
+    done(json.dumps(s["releases"]))
+if method == "POST" and target.endswith("/releases"):
+    fields = {}
+    for flag, pair in zip(rest[1::2], rest[2::2]):
+        key, _, value = pair.partition("=")
+        if flag == "-F" and value in ("true", "false"):
+            value = value == "true"
+        if flag in ("-f", "-F"):
+            fields[key] = value
+    if "race" in s:   # another build's draft of the same version, made between this one's look and its own
+        s["releases"].insert(0, s.pop("race"))
+    made = {"id": 100 + len(s["calls"]), "tag_name": fields["tag_name"], "draft": fields["draft"],
+            "body": fields["body"], "name": fields["name"], "target": fields["target_commitish"],
+            "make_latest": fields["make_latest"], "assets": []}
+    s["releases"].insert(0, made)
+    done(str(made["id"]) if rest[-2:] == ["--jq", ".id"] else json.dumps(made))
+item = next(r for r in s["releases"] if str(r["id"]) == target.rsplit("/", 1)[1])
+if method == "GET":
+    done(json.dumps(item))
+if method == "PATCH":
+    key, _, value = rest[rest.index("-F") + 1].partition("=")
+    item[key] = open(value[1:]).read() if value.startswith("@") else value
+    done()
+if method == "DELETE":
+    s["releases"].remove(item)
+    done()
+done(code=1)
+"""
+
+
+class ReleaseDraftTest(unittest.TestCase):
+    """device/release-draft.sh: a card-image build makes its draft release when it starts, so a change to the build
+    workflows merged while it builds cannot stop it later; it adds its notes, and an empty draft goes if it fails."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.state = os.path.join(self.dir.name, "github.json")
+        self.save([])
+        bin_dir = os.path.join(self.dir.name, "bin")
+        os.makedirs(bin_dir)
+        with open(os.path.join(self.dir.name, "gh.py"), "w") as f:
+            f.write(FAKE_GH_RELEASES)
+        with open(os.path.join(bin_dir, "gh"), "w") as f:
+            f.write("#!/bin/sh\nexec %s %s \"$@\"\n" % (sys.executable, os.path.join(self.dir.name, "gh.py")))
+        os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+        self.output = os.path.join(self.dir.name, "output")
+        self.env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], GH_FAKE_STATE=self.state,
+                        GITHUB_REPOSITORY="seafire220/repo", GITHUB_SHA="abc123", GITHUB_OUTPUT=self.output)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def save(self, releases):
+        with open(self.state, "w") as f:
+            json.dump({"releases": releases}, f)
+
+    def releases(self):
+        with open(self.state) as f:
+            return json.load(f)["releases"]
+
+    def run_script(self, *args):
+        import subprocess
+        open(self.output, "w").close()
+        done = subprocess.run(["bash", os.path.join(REPO, "device", "release-draft.sh")] + list(args), env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        with open(self.output) as f:
+            return done.returncode, done.stdout + done.stderr, f.read()
+
+    def test_the_draft_is_made_at_the_start_and_found_again(self):
+        code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
+        self.assertEqual((code, output.strip()), (0, "made=true"), said)
+        made = self.releases()[0]
+        self.assertEqual((made["tag_name"], made["draft"], made["target"], made["make_latest"]),
+                         ("device-image-2026.12.5", True, "abc123", "false"))
+        code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
+        self.assertEqual((code, output.strip()), (0, "made=false"), "the other edition's build adds to it")
+        self.assertEqual(len(self.releases()), 1)
+
+    def test_two_editions_started_together_share_one_draft(self):
+        with open(self.state) as f:
+            s = json.load(f)
+        s["race"] = {"id": 5, "tag_name": "device-image-2026.12.5", "draft": True, "body": "x", "assets": []}
+        with open(self.state, "w") as f:
+            json.dump(s, f)
+        code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
+        self.assertEqual((code, output.strip()), (0, "made=false"), said)
+        self.assertEqual([r["id"] for r in self.releases()], [5], "the later one took its own away")
+
+    def test_a_published_version_stops_the_build_at_once(self):
+        self.save([{"id": 7, "tag_name": "device-image-2026.12.5", "draft": False, "body": "x", "assets": [{}]}])
+        code, said, _ = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
+        self.assertEqual(code, 1)
+        self.assertIn("already published", said)
+
+    def test_notes_replace_the_placeholder_only(self):
+        self.run_script("start", "tvbox-image-2026.12.5", "TV box image 2026.12.5")
+        notes = os.path.join(self.dir.name, "notes.md")
+        with open(notes, "w") as f:
+            f.write("For the X96 Max Plus.")
+        self.run_script("notes", "tvbox-image-2026.12.5", notes)
+        self.assertEqual(self.releases()[0]["body"], "For the X96 Max Plus.")
+        with open(notes, "w") as f:
+            f.write("For another board.")
+        self.run_script("notes", "tvbox-image-2026.12.5", notes)
+        self.assertEqual(self.releases()[0]["body"], "For the X96 Max Plus.", "the first build's notes stay")
+        self.run_script("notes", "tvbox-image-2026.12.5", notes, "always")
+        self.assertEqual(self.releases()[0]["body"], "For another board.")
+
+    def test_a_failed_build_leaves_no_empty_draft(self):
+        self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
+        self.run_script("drop-if-empty", "device-image-2026.12.5")
+        self.assertEqual(self.releases(), [])
+        self.save([{"id": 8, "tag_name": "device-image-2026.12.6", "draft": True, "body": "x", "assets": [{"name": "a"}]},
+                   {"id": 9, "tag_name": "device-image-2026.12.7", "draft": False, "body": "x", "assets": []}])
+        self.run_script("drop-if-empty", "device-image-2026.12.6")
+        self.run_script("drop-if-empty", "device-image-2026.12.7")
+        self.assertEqual(len(self.releases()), 2, "a draft holding another build's image, and published releases, stay")
 
 
 if __name__ == "__main__":

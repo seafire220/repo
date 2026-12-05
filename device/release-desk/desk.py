@@ -54,6 +54,8 @@ UNSIGNED = re.compile(r"^companion(-tvbox)?-(\d+(?:\.\d+)*)(-system)?-unsigned$"
 VERSION = re.compile(r"^\d+(\.\d+){0,5}$")
 PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,99}$")
 UPLOAD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.update$")
+BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")         # a git branch's name, as GitHub allows it
+MAIN = "main"                           # the branch updates for the devices are built from
 MAX_UPLOAD = release.MAX_SYSTEM_UPDATE + 64 * 1024 * 1024
 MAX_BODY = 64 * 1024
 CACHE_SECONDS = 20
@@ -272,10 +274,15 @@ class Desk:
         for item in items:
             tag = item.get("tag_name") or ""
             files = [a.get("name", "") for a in item.get("assets") or []]
+            test = release.TEST_BUILD.search(item.get("name") or "")
+            body = item.get("body") or ""
+            if test and "\n\n" in body:
+                body = body.split("\n\n", 1)[1]      # past the line saying it is a test build
             out.append({"id": item.get("id"), "tag": tag, "version": tag[1:] if tag[:1] == "v" else tag,
+                        "title": item.get("name") or "", "test_from": test.group(1) if test else "",
                         "draft": bool(item.get("draft")), "system": any(f.endswith("-system.update") for f in files),
                         "date": item.get("published_at") or item.get("created_at"),
-                        "notes": (item.get("body") or "").split("\n\nFor ")[0].strip()[:1500],
+                        "notes": body.split("\n\nFor ")[0].strip()[:1500],
                         "url": item.get("html_url"), "files": files})
         return out
 
@@ -289,6 +296,19 @@ class Desk:
             if _not_found(error):
                 return None
             raise
+
+    def branches(self, fresh=False):
+        """The project's branches on GitHub, main first."""
+        if not self.project:
+            return [MAIN]
+        names = [b.get("name") for b in self.api("repos/%s/branches?per_page=100" % self.project, fresh) or []
+                 if BRANCH.match(str(b.get("name") or ""))]
+        return [MAIN] + sorted(n for n in names if n != MAIN)
+
+    def run_branch(self, run_id):
+        """The branch a workflow run built."""
+        item = self.api("repos/%s/actions/runs/%s" % (self.project, run_id)) or {}
+        return item.get("head_branch") or MAIN
 
     def offered_version(self, kind, fresh=False):
         """The version a kind of device is offered now (None before the first release)."""
@@ -327,6 +347,7 @@ class Desk:
             found = re.search(r"\b(\d{4}(?:\.\d+)+)\b", title)
             out.append({"id": item.get("id"), "what": what, "kind": kind, "workflow": item.get("name") or name,
                         "title": title, "version": found.group(1) if found else "",
+                        "branch": item.get("head_branch") or MAIN,
                         "status": item.get("status"), "conclusion": item.get("conclusion"),
                         "created": item.get("run_started_at") or item.get("created_at"),
                         "updated": item.get("updated_at"), "url": item.get("html_url"), "updates": [], "step": None})
@@ -367,7 +388,8 @@ class Desk:
         repositories = self.repositories()
         answer = {"checks": checks, "labels": LABELS, "kinds": {}, "images": {k: [] for k in IMAGE_TAGS},
                   "builds": [], "problems": [], "suggested": "", "copy": None,
-                  "job": self.job.view() if self.job else None, "out": self.out, "plans": self.load_plans()}
+                  "job": self.job.view() if self.job else None, "out": self.out, "plans": self.load_plans(),
+                  "branches": [MAIN]}
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             copy = pool.submit(self.project_copy, fresh)
             if checks.get("gh") and checks.get("login"):
@@ -375,9 +397,10 @@ class Desk:
                 tags = {k: pool.submit(self.offered, r, fresh) for k, r in repositories.items()}
                 images = pool.submit(self.images, fresh)
                 builds = pool.submit(self.builds, fresh)
+                branches = pool.submit(self.branches, fresh)
             else:
                 lists = tags = {}
-                images = builds = None
+                images = builds = branches = None
             answer["copy"] = copy.result()
             taken = []
             for kind, repository in repositories.items():
@@ -398,7 +421,7 @@ class Desk:
                     if not item["draft"] and item["tag"] == tag:
                         entry["offered"] = item
                 answer["kinds"][kind] = entry
-            for name, future in (("images", images), ("builds", builds)):
+            for name, future in (("images", images), ("builds", builds), ("branches", branches)):
                 if future is None:
                     continue
                 try:
@@ -411,6 +434,9 @@ class Desk:
         published = {(item["version"], kind, item["system"]): ("draft" if item["draft"] else "released")
                      for kind, entry in answer["kinds"].items() for item in entry["drafts"] + entry["history"]}
         offered = {kind: (entry["offered"] or {}).get("version") for kind, entry in answer["kinds"].items()}
+        for kind, entry in answer["kinds"].items():
+            for draft in entry["drafts"]:
+                draft["older"] = bool(offered.get(kind)) and not newer(draft["version"], offered[kind])
         for build in answer["builds"]:
             for update in build["updates"]:
                 update["published"] = published.get((update["version"], update["kind"], update["system"]))
@@ -442,11 +468,11 @@ class Desk:
                 raise DeskError("%s already have a release (or a draft) of %s: choose another version" % (
                     LABELS[kind], version))
 
-    def dispatch(self, workflow, inputs):
+    def dispatch(self, workflow, inputs, ref=MAIN):
         if not self.project:
             raise DeskError("this copy of the project does not say which GitHub repository it is (no git remote)")
         args = ["api", "-X", "POST", "repos/%s/actions/workflows/%s/dispatches" % (self.project, workflow),
-                "-f", "ref=main"]
+                "-f", "ref=%s" % ref]
         for name, value in inputs.items():
             args += ["-f", "inputs[%s]=%s" % (name, value)]
         self.gh(*args)
@@ -463,6 +489,13 @@ class Desk:
         packages = " ".join(str(body.get("os_packages") or "").split())
         images = body.get("os_image") or {}
         when = self.when_built(body)
+        branch = str(body.get("branch") or MAIN)
+        if branch != MAIN:
+            if not BRANCH.match(branch) or ".." in branch or branch not in self.branches(fresh=True):
+                raise DeskError("there is no branch %s on GitHub" % branch)
+            if when == "release":
+                raise DeskError("a test build from a branch can only become a draft, for your own device: merge the "
+                                "branch into main, then build from main to release it")
         if packages and packages != "upgrade" and not all(PACKAGE.match(p) for p in packages.split()):
             raise DeskError("operating-system packages are 'upgrade', or package names such as: libfoo1 bar")
         all_inputs = {}
@@ -476,11 +509,11 @@ class Desk:
             all_inputs[kind] = inputs
         self.check_new_version(version, kinds)
         for kind in kinds:
-            self.dispatch(WORKFLOWS[("update", kind)], all_inputs[kind])
+            self.dispatch(WORKFLOWS[("update", kind)], all_inputs[kind], ref=branch)
         if when:
             self.add_plans(kinds, version, False, when)
         self.forget()
-        return {"started": kinds, "version": version, "when_built": when}
+        return {"started": kinds, "version": version, "when_built": when, "branch": branch}
 
     def start_system(self, body):
         """Start a card-image build that also makes a whole-system update (the image goes on a draft release)."""
@@ -624,19 +657,24 @@ class Desk:
             if not run_id.isdigit() or not found:
                 raise DeskError("choose an update from a finished build")
             kind, version, system = ("tvbox" if found.group(1) else "pi"), found.group(2), bool(found.group(3))
+            branch = self.run_branch(run_id)
+            if branch != MAIN and not draft:
+                raise DeskError("this is a test build from the branch %s: it can only become a draft, for your own "
+                                "device. Merge the branch into main, then build from main to release it" % branch)
             current = None if draft else self.offered_version(kind, fresh=True)
             if current and not newer(version, current):
                 raise DeskError("%s already have %s, so they would not take %s; releasing it would only hide the "
                                 "newer one from them" % (LABELS[kind], current, version))
-            title = "%s %s for %s" % ("Whole-system update" if system else "Update", version, LABELS[kind])
-            source = ("run", run_id, artifact)
+            title = "%s %s for %s%s" % ("Whole-system update" if system else "Update", version, LABELS[kind],
+                                        " (test build from %s)" % branch if branch != MAIN else "")
+            source = ("run", run_id, artifact, branch if branch != MAIN else None)
             steps = ["Download it from GitHub"]
         elif upload:
             path = os.path.join(self.uploads, os.path.basename(upload))
             if not UPLOAD_NAME.match(os.path.basename(upload)) or not os.path.isfile(path):
                 raise DeskError("that file is no longer here: choose it again")
             title = os.path.basename(upload)
-            source = ("file", path, None)
+            source = ("file", path, None, None)
             steps = []
         else:
             raise DeskError("choose an update to publish")
@@ -666,12 +704,12 @@ class Desk:
                                                                                 info["version"]))
             job.begin(index + 1)
             job.say("Putting it on %s%s..." % (info["repository"], " as a draft" if draft else ""))
-            url = release.create_release(info, draft)
+            url = release.create_release(info, draft, test_from=source[3])
             job.say("Done: %s" % url)
             job.finish(result={"tag": info["tag"], "version": info["version"], "repository": info["repository"],
                                "url": url, "draft": draft, "system": info["system"], "kind": info["kind"],
                                "label": LABELS.get(info["kind"], info["label"]), "file": info["path"],
-                               "notes": info["notes"]})
+                               "notes": info["notes"], "test_from": source[3] or ""})
         except (release.ReleaseError, DeskError) as error:
             job.finish(error=str(error))
         except Exception as error:  # what went wrong goes to the page rather than nowhere
@@ -703,6 +741,9 @@ class Desk:
             raise DeskError("that release is not there any more", 404)
         if not item["draft"]:
             raise DeskError("only a draft can be published or deleted here; devices already see this release")
+        if action == "publish" and item["test_from"]:
+            raise DeskError("%s is a test build from the branch %s, for your own device only. Merge the branch into "
+                            "main, then build from main to release it" % (item["version"], item["test_from"]))
         if action == "publish":
             current = self.offered_version(kind, fresh=True)
             if current and not newer(item["version"], current):
