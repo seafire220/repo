@@ -617,11 +617,14 @@ def _good_entry(entry):
 
 
 def system_files_of(release):
-    """The system files `release` (a version's folder) puts on the device, from its own list (system/files.json);
-    for a version made before versions listed theirs, the files of this updater's list that it has. None when it
-    cannot be known: a version with no system folder (software installed before updates existed)."""
+    """The system files `release` (a version's folder) puts on the device, and whether that is its own whole list:
+    (files, own). `own` only when the version's system/files.json reads well and every file in it is one this
+    updater puts in place: only then are files taken away and services switched on, coming from or going to it.
+    Otherwise (a version made before versions listed theirs, or a list that does not read well), the files of this
+    updater's own list that the version has, which are only put in place. (None, False) without a system folder
+    (software installed before updates existed)."""
     if not release:
-        return None
+        return None, False
     folder = os.path.join(release, "system")
     listed = os.path.join(folder, "files.json")
     if os.path.isfile(listed) and not os.path.islink(listed):
@@ -630,16 +633,15 @@ def system_files_of(release):
                 data = json.load(f)
             if data.get("format") == 1 and isinstance(data.get("files"), list):
                 files = [entry for entry in data["files"] if _good_entry(entry)]
-                if len(files) != len(data["files"]):
-                    log("note: %s lists files this updater does not put in place; they were left out" % listed)
-                return files
+                if len(files) == len(data["files"]):
+                    return files, True
+                log("note: %s lists files this updater does not put in place; nothing is taken away" % listed)
         except (OSError, ValueError, AttributeError):
-            pass
-        log("note: %s cannot be read; this updater's own list is used" % listed)
+            log("note: %s cannot be read; nothing is taken away" % listed)
     if not os.path.isdir(folder):
-        return None
+        return None, False
     return [entry for entry in system_files_list(device_kind())
-            if os.path.isfile(os.path.join(folder, entry["source"]))]
+            if os.path.isfile(os.path.join(folder, entry["source"]))], False
 
 
 def install_system_files(release, previous=None):
@@ -649,10 +651,10 @@ def install_system_files(release, previous=None):
     switched on: the system's files are always the running version's own, going forward or back."""
     folder = os.path.join(release, "system")
     changed = False
-    incoming = system_files_of(release)
-    outgoing = None
+    incoming, incoming_own = system_files_of(release)
+    outgoing, outgoing_own = None, False
     if previous and os.path.realpath(previous) != os.path.realpath(release):
-        outgoing = system_files_of(previous)
+        outgoing, outgoing_own = system_files_of(previous)
     if os.path.isdir(folder):
         for entry in incoming or []:
             source = os.path.join(folder, entry["source"])
@@ -672,9 +674,11 @@ def install_system_files(release, previous=None):
         except ValueError as error:
             log("note: %s" % error)          # the software itself still works; whole-system updates wait
     switch_on = []
-    if incoming is not None and outgoing is not None:
-        had = {entry["path"] for entry in outgoing}
-        have = {entry["path"] for entry in incoming}
+    had = {entry["path"] for entry in outgoing or []}
+    have = {entry["path"] for entry in incoming or []}
+    if incoming_own and outgoing_own and {p for p in had if _unit_of(p) in KEPT_SERVICES} - have:
+        log("note: this version's list leaves out the updater's own services; nothing is taken away")
+    elif incoming_own and outgoing_own:
         for path in sorted(had - have):
             unit = _unit_of(path)
             if unit in KEPT_SERVICES:

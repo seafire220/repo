@@ -1329,8 +1329,10 @@ rejected. Settled entries are not reopened without new evidence.
   the updater used its own table, a file new in a version arrived only with the next update.
 - Safety: a list may name only plain names in the version's system folder and places system files go
   (`SYSTEM_PLACES`), with a system file's modes; the updater's own services and the two it checks are never
-  stopped or taken away; a version whose files cannot be known (no system folder) is only installed, never
-  taken from. Versions made before lists existed are read with the updater's own table, for the files they have.
+  stopped or taken away. Only a version's own whole list (every file in it one the updater puts in place, and the
+  updater's own services among them) is trusted to take files away or switch services on, coming from or going
+  to it; any other version (one made before lists existed, or whose list does not read well) only has the files
+  of the updater's own table that it carries put in place, and a version with no system folder none.
 - Touch and non-touch need nothing here: the touch edition is a setting in the device's own settings file,
   which updates never change; both editions take the same updates.
 - Rejected: a one-off step for each removed or new service (easy to forget, and steps run before the new

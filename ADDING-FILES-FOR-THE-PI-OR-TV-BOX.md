@@ -35,7 +35,8 @@ undone), it makes its system files match that version:
 
 Going back does the same in reverse, so nothing piles up from update to update. A service both versions have
 is left as it is (a TV box keeps its USB services off). The updater only touches the places system files go,
-and never stops its own services.
+never stops its own services, and takes nothing away if a version's list looks wrong (a file it would not put
+in place, or the updater's own services left out).
 
 ## The places to change
 

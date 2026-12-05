@@ -311,7 +311,8 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
                 {"source": "y.service", "path": unit + "../../../etc/shadow", "mode": 0o644},  # climbing out
                 {"source": "z.service", "path": "/" + unit + "z.service", "mode": 0o644},      # from the top
                 {"source": "w.service", "path": unit + "w.service", "mode": 0o4755}]}, f)      # not a system file's mode
-        self.assertEqual(self.updater.system_files_of(two), [], "none of these is put in place")
+        self.assertEqual(self.updater.system_files_of(two), ([], False),
+                         "none of these is put in place, and such a list is not trusted to take anything away")
         self.updater.install_system_files(one)
         self.calls_made()
         self.updater.install_system_files(two, one)
@@ -319,17 +320,31 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(self.at(unit + name)), "kept: %s" % name)
         self.assertEqual(self.calls_made(), [], "nothing stopped or switched off")
 
+    def test_a_list_without_the_updaters_own_services_takes_nothing_away(self):
+        unit = "etc/systemd/system/"
+        one = self.version("1", {"companion-update.path": (unit + "companion-update.path", 0o644, True),
+                                 "companion-usb.service": (unit + "companion-usb.service", 0o644, True)})
+        two = self.version("2", {"companion-new.service": (unit + "companion-new.service", 0o644, True)})
+        self.updater.install_system_files(one)
+        self.calls_made()
+        self.updater.install_system_files(two, one)
+        self.assertTrue(os.path.isfile(self.at(unit + "companion-usb.service")),
+                        "a list leaving out the updater's own services is not trusted to take anything away")
+        self.assertTrue(os.path.isfile(self.at(unit + "companion-new.service")), "its files are still put in place")
+        self.assertEqual(self.calls_made(), ["daemon-reload"], "and nothing is switched on or off")
+
     def test_a_version_from_before_versions_listed_their_files(self):
         unit = "etc/systemd/system/"
         old = self.version("1", {"companion-usb.service": ("ignored", 0o644, False),
                                  "99-companion-backlight.rules": ("ignored", 0o644, False)}, listed=False)
-        found = self.updater.system_files_of(old)
+        found, own = self.updater.system_files_of(old)
         self.assertEqual(sorted((e["source"], e["path"]) for e in found), [
             ("99-companion-backlight.rules", "etc/udev/rules.d/99-companion-backlight.rules"),
             ("companion-usb.service", unit + "companion-usb.service")], "this updater's list, for the files it has")
+        self.assertFalse(own, "put in place, but not trusted to take anything away")
         software_only = os.path.join(self.dir.name, "opt", "releases", "0")
         os.makedirs(software_only)
-        self.assertIsNone(self.updater.system_files_of(software_only), "no system folder: not known")
+        self.assertEqual(self.updater.system_files_of(software_only), (None, False), "no system folder: not known")
         two = self.version("2", {"companion-new.service": (unit + "companion-new.service", 0o644, True)})
         self.updater.install_system_files(two, software_only)
         self.assertEqual(self.calls_made(), ["daemon-reload"], "from a version not known, nothing is switched on or off")
@@ -338,6 +353,8 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
         for kind in ("pi", "tvbox"):
             for entry in self.updater.system_files_list(kind):
                 self.assertTrue(self.updater._good_entry(entry), entry)
+            units = {self.updater._unit_of(entry["path"]) for entry in self.updater.system_files_list(kind)}
+            self.assertLessEqual(self.updater.KEPT_SERVICES, units, "every version lists the updater's own services")
 
         def units(text, verb):
             text = text.replace("\\\n", " ")
