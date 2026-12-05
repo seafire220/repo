@@ -197,9 +197,15 @@ class NoTouchTest(TouchCase):
 class OwnersChoiceTest(unittest.IsolatedAsyncioTestCase):
     """The owner's choice is kept with the device's data and wins over how the card was made, either way."""
 
+    async def asyncTearDown(self):
+        # As TouchCase: the device's background work stopped before its folder goes.
+        for task in asyncio.all_tasks():
+            if task is not asyncio.current_task():
+                task.cancel()
+        self.dir.cleanup()
+
     async def device_with(self, edition, enabled):
         self.dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.dir.cleanup)
         from companion.store import Store
         Store(os.path.join(self.dir.name, "config")).update_settings({"touch": {"enabled": enabled}})
         stage = FakeStage()
