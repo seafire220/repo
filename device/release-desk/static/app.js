@@ -605,7 +605,7 @@ $("#quit").addEventListener("click", async () => {
   try { await api("/api/quit", { method: "POST", body: {} }); } catch (e) { /* closed already */ }
   clearTimeout(timer);
   document.body.replaceChildren(el("div", { class: "closed" }, el("h1", { text: "The release desk is closed" }),
-    el("p", { class: "muted", text: "You can close this tab. To open it again, double-click start-mac.command (or start.bat, start.sh) in device/release-desk." })));
+    el("p", { class: "muted", text: "You can close this tab. To open it again, double-click Release desk on your Desktop (or start-mac.command in device/release-desk)." })));
 });
 
 load(false);

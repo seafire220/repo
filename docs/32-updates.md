@@ -123,25 +123,52 @@ to main                → unsigned update, ~15 min       downloads, checks, sig
 
 ### The release desk (the easy way)
 
-Steps 2 and 3 from one page in your browser. In Finder, open the project folder, then `device/release-desk`,
-and double-click **`start-mac.command`** (on Windows `start.bat`, on Linux `start.sh`). A small window shows
-what it is doing (leave it open), and the desk opens in your browser:
+Steps 2 and 3 from one page in your browser, on your own computer. Double-click **Release desk** on your Desktop
+(made by the setup below; or, in the project folder, `device/release-desk/start-mac.command`, on Windows
+`start.bat`, on Linux `start.sh`). A small window shows what it is doing (leave it open), and the desk opens in
+your browser:
 
 - **On the devices now:** what each kind of device is offered, and the drafts waiting, each with **Publish to
   the devices** and **Delete**.
 - **Make an update:** tick the devices it is for, check the version (it suggests today's date, or the next one
-  free), say what changed, and **Build the update**. Operating-system packages are an option inside, with the
-  card image the devices were made from chosen for you.
-- **Builds:** each GitHub build, step by step. When one is built, **Publish…** asks for nothing more than
-  **Publish to the devices** or **Make a draft to try first**, then shows it being downloaded, checked, signed
-  and released. **Show the file** finds the signed update, to choose on your own device's settings page.
-- **Whole-system update** and **By hand** (an update file you already have), folded away until needed.
+  free), say what changed, choose what happens **when it is built**, and **Build the update**:
+  - **Make a draft to try first** (the usual): once GitHub has built it, the desk signs it and makes a draft
+    release in the right update repository by itself. Try it on your own device, then **Publish to the devices**
+    on its card.
+  - **Publish it to the devices**: the same, straight to the devices.
+  - **Wait for me**: it waits under Builds for you to press **Publish…**.
 
-It signs on your computer with your key, which never leaves it, and answers only the browser it opened. It
-says if `gh` is missing or not signed in, if the key is not the project's, and if this copy of the project is
-behind GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take, and never
-releases one older than what they have. Close it with **Close the desk** (or by closing its window). Needs
-Python 3 and `gh` (on a Mac: `brew install gh`, then `gh auth login`), as the Terminal way does.
+  The desk does this while it is open (signing needs your computer); if you close it, it carries on when you
+  open it again. Operating-system packages are an option inside, with the card image the devices were made from
+  chosen for you.
+- **Builds:** each GitHub build, step by step. **Publish…** on a built one asks only **Publish to the devices** or
+  **Make a draft to try first**, then shows it being downloaded, checked, signed and released. **Show the file**
+  finds the signed update, to choose on your own device's settings page.
+- **Whole-system update** and **By hand** (an update file you already have, released the same way), folded away
+  until needed.
+
+Nothing is ever added to the update repositories' files: each update is a *release* of its update repository
+(its Releases section), holding two files, the signed update and `latest.json`, which is what devices read.
+
+It signs with your key, which never leaves your computer, and answers only the browser it opened. It says if
+`gh` is missing or not signed in, if the key is not the project's, and if this copy of the project is behind
+GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take, and never
+releases one older than what they have. Close it with **Close the desk** (or by closing its window).
+
+**The first time on a laptop** (a Mac): open Terminal (Applications, Utilities, Terminal), paste this line, and
+press Return:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/seafire220/repo/main/device/release-desk/setup-mac.sh)"
+```
+
+It puts a copy of the project in your home folder (`~/companion-project`), installs what the desk needs if it
+is missing (Apple's developer tools, which bring git and Python 3; GitHub's `gh`, through Homebrew if you have it,
+otherwise from GitHub, with no password needed), signs `gh` in to GitHub (in your browser), finds your signing
+key (`~/companion-signing/update-key-private.pem`; if it is elsewhere on the Mac it offers to copy it there), and
+puts **Release desk** on your Desktop. Run it again any time to bring everything up to date. On Windows or Linux:
+`git clone https://github.com/seafire220/repo.git`, install `gh` and sign in (`gh auth login`), then open
+`device/release-desk/start.bat` (or `start.sh`).
 
 ### In Terminal (the same, by hand)
 

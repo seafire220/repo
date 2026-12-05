@@ -57,10 +57,10 @@ updates (`release.py`) carry the same parts.
    update*); each kind refuses the other's updates. An update can also bring operating-system packages or
    replace the whole system over Wi-Fi, with a copy of the old one kept to go back to if the new one does not
    start ([docs/32-updates.md](docs/32-updates.md), "Whole-system updates"). To release one, open the
-   **release desk** on your laptop (double-click `device/release-desk/start-mac.command`; `start.bat` on
-   Windows): it starts the build, follows it, signs the update with your key and puts it in the right update
-   repository, or a draft to try first. In Terminal, `python3 device/release.py publish <the run's link>`
-   does the same ("Releasing an update").
+   **release desk** on your laptop (**Release desk** on the Desktop, made by a one-line setup: "The release
+   desk"): it starts the build, follows it, then signs the update with your key and releases it in the right
+   update repository by itself, as a draft to try first or straight to the devices. In Terminal,
+   `python3 device/release.py publish <the run's link>` does the same ("Releasing an update").
 
 The image's release also gets the source code of every operating-system package in it, which the
 GNU GPL and LGPL require to be offered with the device. The device's notice sends owners there, so

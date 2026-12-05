@@ -9,7 +9,7 @@ for candidate in /Library/Frameworks/Python.framework/Versions/Current/bin/pytho
   if [ -x "$candidate" ]; then PYTHON="$candidate"; break; fi
 done
 # gh from Homebrew, when Finder starts this without Homebrew's folders on the PATH
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH="$HOME/.companion-tools/bin:$PATH:/opt/homebrew/bin:/usr/local/bin"
 "$PYTHON" desk.py "$@"
 status=$?
 if [ $status -ne 0 ]; then
