@@ -72,7 +72,8 @@ case "${1:-}" in
     read -r id _ _ <<< "$found"
     body="$(gh api "repos/$repo/releases/$id" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("body") or "")')"
     if [ "${4:-}" = always ] || [ -z "$body" ] || [ "$body" = "$PLACEHOLDER" ]; then
-      gh api -X PATCH "repos/$repo/releases/$id" -F "body=@$file" >/dev/null
+      # With its tag: an edit that leaves the tag out takes a draft's tag away ("untagged-...").
+      gh api -X PATCH "repos/$repo/releases/$id" -f tag_name="$tag" -F "body=@$file" >/dev/null
     fi
     ;;
   drop-if-empty)

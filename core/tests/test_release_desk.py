@@ -631,8 +631,14 @@ item = next(r for r in s["releases"] if str(r["id"]) == target.rsplit("/", 1)[1]
 if method == "GET":
     done(json.dumps(item))
 if method == "PATCH":
-    key, _, value = rest[rest.index("-F") + 1].partition("=")
-    item[key] = open(value[1:]).read() if value.startswith("@") else value
+    for flag, pair in zip(rest[1::2], rest[2::2]):
+        key, _, value = pair.partition("=")
+        if flag == "-F" and value.startswith("@"):
+            value = open(value[1:]).read()
+        if flag in ("-f", "-F"):
+            item[key] = value
+    if item["draft"] and not any(pair.startswith("tag_name=") for pair in rest):
+        item["tag_name"] = "untagged-35151711e21a"   # as GitHub does: an edit without the tag takes a draft's away
     done()
 if method == "DELETE":
     s["releases"].remove(item)
@@ -712,6 +718,7 @@ class ReleaseDraftTest(unittest.TestCase):
             f.write("For the X96 Max Plus.")
         self.run_script("notes", "tvbox-image-2026.12.5", notes)
         self.assertEqual(self.releases()[0]["body"], "For the X96 Max Plus.")
+        self.assertEqual(self.releases()[0]["tag_name"], "tvbox-image-2026.12.5", "the draft keeps its tag")
         with open(notes, "w") as f:
             f.write("For another board.")
         self.run_script("notes", "tvbox-image-2026.12.5", notes)
