@@ -298,13 +298,17 @@ jobs:
           if [ "$INSTALLER" = true ]; then
             kind="$kind **An installer card**: start each box from it once (with the toothpick); it copies itself onto the box's own memory, erasing Android, and switches the box off. Take the card out and the unit starts from its own memory (tvbox/README.md, \"Making many\")."
           fi
+          # This image's own paragraph: in the notes of the release it makes, and added to the notes of one it joins.
+          cat > about.md <<EOF
+          **$file**: for the $BOARD (tvbox/boards.tsv). $kind Write it to a microSD card
+          with balenaEtcher or Raspberry Pi Imager ("Use custom"), then start the box from the card: tvbox/README.md,
+          "Starting the box from the card". Its checksum is in the .sha256 file. $access
+          EOF
           cat > notes.md <<EOF
           Card image of the device for TV boxes with the Amlogic S905X3 chip, software version $VERSION
           (tvbox/README.md). **A test image: not for sale yet** (tvbox/README.md, "Before selling").
 
-          **$file**: for the $BOARD (tvbox/boards.tsv). $kind Write it to a microSD card
-          with balenaEtcher or Raspberry Pi Imager ("Use custom"), then start the box from the card: tvbox/README.md,
-          "Starting the box from the card". Its checksum is in the .sha256 file. $access
+          $(cat about.md)
 
           Made from $BASE (release $TAG_BASE of github.com/ophub/amlogic-s9xxx-armbian, checksum ${DIGEST:-not given}).
           EOF
@@ -318,6 +322,8 @@ jobs:
             # The draft this build made when it started (or another board's of this version): add this image to it.
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "$file" "$file.sha256"
             "$GITHUB_WORKSPACE/device/release-draft.sh" notes "$tag" notes.md
+            # Another image of this version (another edition, board or screen): its own paragraph in the notes too.
+            "$GITHUB_WORKSPACE/device/release-draft.sh" add-notes "$tag" "**$file**" about.md
             if [ "$MODE" = publish ] && ! gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false; then
               echo "::warning::GitHub did not let this build publish $tag (a change to the build workflows reached main while it built?). The draft has everything: publish it on GitHub, from the release's Edit page."
             fi

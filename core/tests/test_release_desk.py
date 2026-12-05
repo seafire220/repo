@@ -758,6 +758,23 @@ class ReleaseDraftTest(unittest.TestCase):
         self.run_script("notes", "tvbox-image-2026.12.5", notes, "always")
         self.assertEqual(self.releases()[0]["body"], "For another board.")
 
+    def test_an_image_joining_a_release_adds_its_own_paragraph_once(self):
+        self.run_script("start", "tvbox-image-2026.12.5", "TV box image 2026.12.5")
+        first, second = os.path.join(self.dir.name, "first.md"), os.path.join(self.dir.name, "second.md")
+        with open(first, "w") as f:
+            f.write("Card image of the device for TV boxes.\n\n**box-desk-90.img.xz**: for the desk device.\n")
+        with open(second, "w") as f:
+            f.write("**box-desk-90-touch.img.xz**: the touch edition.\n")
+        self.run_script("notes", "tvbox-image-2026.12.5", first)
+        self.run_script("add-notes", "tvbox-image-2026.12.5", "**box-desk-90.img.xz**", first)
+        self.assertEqual(self.releases()[0]["body"].count("box-desk-90.img.xz"), 1, "the first build's own: there")
+        for _ in range(2):
+            self.run_script("add-notes", "tvbox-image-2026.12.5", "**box-desk-90-touch.img.xz**", second)
+        body = self.releases()[0]["body"]
+        self.assertIn("**box-desk-90.img.xz**: for the desk device.", body)
+        self.assertEqual(body.count("**box-desk-90-touch.img.xz**: the touch edition."), 1, "added once")
+        self.assertEqual(self.releases()[0]["tag_name"], "tvbox-image-2026.12.5")
+
     def test_a_failed_build_leaves_no_empty_draft(self):
         self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
         self.run_script("drop-if-empty", "device-image-2026.12.5")

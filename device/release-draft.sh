@@ -6,6 +6,8 @@
 #                                                     the step's outputs say made=true|false and its id
 #   device/release-draft.sh notes TAG FILE [always]  set its notes from FILE: over the placeholder only, unless
 #                                                     "always" (when several builds add to one release)
+#   device/release-draft.sh add-notes TAG MARK FILE  add FILE to its notes, unless they hold MARK already (an
+#                                                     image joining another's release: its own paragraph)
 #   device/release-draft.sh drop-if-empty TAG        after a failed build: take the draft away if nothing was
 #                                                     added to it
 #
@@ -78,6 +80,25 @@ case "${1:-}" in
       gh api -X PATCH "repos/$repo/releases/$id" -f tag_name="$tag" -F "body=@$file" >/dev/null
     fi
     ;;
+  add-notes)
+    tag="$2"
+    mark="$3"
+    file="$4"
+    found="$(find_release "$tag")"
+    if [ -z "$found" ]; then
+      echo "::error::There is no release $tag."
+      exit 1
+    fi
+    read -r id _ _ <<< "$found"
+    body="$(gh api "repos/$repo/releases/$id" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("body") or "")')"
+    case "$body" in
+      *"$mark"*) ;;
+      *)
+        printf '%s\n\n%s\n' "$body" "$(cat "$file")" > "$file.whole"
+        gh api -X PATCH "repos/$repo/releases/$id" -f tag_name="$tag" -F "body=@$file.whole" >/dev/null
+        ;;
+    esac
+    ;;
   drop-if-empty)
     tag="$2"
     found="$(find_release "$tag")"
@@ -89,7 +110,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "usage: release-draft.sh start TAG TITLE | notes TAG FILE [always] | drop-if-empty TAG" >&2
+    echo "usage: release-draft.sh start TAG TITLE | notes TAG FILE [always] | add-notes TAG MARK FILE | drop-if-empty TAG" >&2
     exit 2
     ;;
 esac
