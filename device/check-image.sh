@@ -100,6 +100,7 @@ check "settings page installed" test -f "$ROOT/opt/companion/core/companion/cons
 check "character program installed (64-bit ARM)" sh -c "file -b '$ROOT/opt/companion/bin/stage' | grep -q aarch64"
 check "full-body animations for 3D avatars installed" sh -c "ls '$ROOT/opt/companion/share/vrma/idle.vrma'"
 check "software in its version's folder (releases/, current)" sh -c "readlink '$ROOT/opt/companion/current' | grep -q '^releases/' && test -L '$ROOT/opt/companion/core'"
+check "the version lists its system files (updates keep exactly those)" grep -q '"source": "companion-core.service"' "$ROOT/opt/companion/current/system/files.json"
 check "the software knows its version" sh -c "grep -qE '^[0-9]' '$ROOT/opt/companion/core/companion/VERSION'"
 check "updates can be checked (the owner's update key)" test -s "$ROOT/opt/companion/share/update-key.pem"
 check "the updater is installed" test -x "$ROOT/opt/companion/updater/companion-update.py"

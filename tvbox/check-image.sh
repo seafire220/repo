@@ -101,6 +101,7 @@ check "the button board's mute switch is the Pi's key (248), unless set otherwis
 check "updates come from the TV box's own update repository (update-repo-tv)" grep -q '"url": "https://github.com/seafire220/update-repo-tv/releases/latest/download/latest.json"' "$ROOT/opt/companion/share/update.json"
 check "and only TV box updates are taken (a Pi's are refused)" grep -q '"product": "companion-tvbox"' "$ROOT/opt/companion/share/update.json"
 check "the box's own files go with the version (so going back restores them)" sh -c "for f in tvbox.conf companion-tvbox-screen companion-tvbox-install stage-in-weston; do test -f '$ROOT/opt/companion/current/system/tvbox/'\$f || exit 1; done"
+check "the version lists its system files, the box's among them (updates keep exactly those)" grep -q '"source": "tvbox/tvbox.conf"' "$ROOT/opt/companion/current/system/files.json"
 check "an installer card's service is ready (it does nothing on other cards)" sh -c "test -x '$ROOT/usr/local/lib/companion-tvbox/companion-tvbox-install' && test -L '$ROOT/etc/systemd/system/multi-user.target.wants/companion-tvbox-install.service' && grep -q '^ConditionPathExists=/etc/companion/installer' '$ROOT/etc/systemd/system/companion-tvbox-install.service'"
 if [ "$INSTALLER" = 1 ]; then
     check "an installer card for this box (number $MODEL_ID)" grep -qx "MODEL_ID=$MODEL_ID" "$ROOT/etc/companion/installer"

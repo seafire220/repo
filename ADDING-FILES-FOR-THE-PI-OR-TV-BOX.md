@@ -23,6 +23,20 @@ This page is for **system files**: a service, a helper program, or a system sett
 So a system file that is put on new cards, but is not on the build's list, never reaches the devices already
 sold.
 
+## How the device keeps its system files
+
+Each version carries its own list of its system files (`system/files.json`, made by the build from the
+updater's table). Whenever the device moves to another version (an update, going back, or a failed update
+undone), it makes its system files match that version:
+- it puts that version's files in place;
+- it takes away the files the outgoing version had and this one does not, stopping and switching off a
+  service first;
+- it switches on services that are new in this version.
+
+Going back does the same in reverse, so nothing piles up from update to update. A service both versions have
+is left as it is (a TV box keeps its USB services off). The updater only touches the places system files go,
+and never stops its own services.
+
 ## The places to change
 
 | | For both kinds | For TV boxes only |
@@ -31,7 +45,9 @@ sold.
 | 2. The build's list, in `device/release.py` | `SYSTEM_FILES` | `TVBOX_FILES` |
 | 3. Where it goes on the device, in `device/updater/companion-update.py` | `SYSTEM_FILES` | `TVBOX_FILES` (with its permissions) |
 | 4. New cards: the card installer | `device/install.sh`, in both places (below) | `tvbox/install.sh`, in both places (below) |
-| 5. A **new service** must also be switched on | `systemctl enable` in `device/install.sh`, and a one-off step for devices already sold | `systemctl enable` in `tvbox/install.sh`, and a one-off step for boxes already sold |
+| 5. A **new service** that should run | `systemctl enable` in `device/install.sh`, and add it to `SWITCHED_ON["pi"]` (and `["tvbox"]`) in `device/updater/companion-update.py` | `systemctl enable` in `tvbox/install.sh`, and add it to `SWITCHED_ON["tvbox"]` in `device/updater/companion-update.py` |
+
+For step 5, updates then switch the service on for devices already sold. No one-off step is needed.
 
 **"Both places" in the installer** means:
 - the file's own place on the system;
@@ -93,39 +109,50 @@ These are scripts that build, check or release things. Add them to `NEVER_ON_A_D
 
 - **Moving or renaming:** change every place above that names it. If you miss one, the build stops with an
   error before anything is published.
-- **Updates only add and replace files; they never delete them.**
-  - A device that is already sold keeps the old file.
-  - If it was a service, it keeps running beside the new one.
-  - Take the old one away with a one-off step: `systemctl disable` it, then delete the file.
+- **Removing:** take it off the lists and out of the card installer. The update takes it away from devices
+  already sold (a service is stopped and switched off first), and going back to the version before puts it
+  back.
+- **A renamed service** is one service removed and another added: the update stops the old one and switches
+  the new one on (if it is in `SWITCHED_ON`).
+
+## The touch edition
+
+Touch and non-touch are not different software. The touch edition is one line in the device's settings file,
+`COMPANION_TOUCH=on`, written when a touch card image is made.
+- Both editions take the same updates, from the same update repository.
+- Updates never change the settings file, so a touch device stays one.
+- Something only for touch screens checks that setting, as the on-screen controls do. There is no touch list,
+  folder or repository.
+
+The editions differ only as card images: each version has two image files, one of them `-touch`.
 
 ## One-off steps
 
 Use a one-off step for what files alone can't do on devices already sold:
-- switch on a new service;
-- change a setting that was made once, when the card was made;
-- take an old file away.
+- change a setting that was made once, when the card was made (the device's settings file, a box's screen
+  settings, the Pi's boot settings);
+- put right something on cards made before a change.
 
 How they work:
 - A step is a short script in `device/steps/`, named with an order and a few words
-  (`0001-switch-on-the-example-service.sh`).
+  (`0001-example-setting-on-older-boxes.sh`).
 - Every update carries it, and each device runs it once, as root, before the new version starts.
 - The full rules are in `device/steps/README.md`.
 
-**Steps run before the new version's system files are put in place.** A step that needs one of those files
-must put it in place itself, from `$COMPANION_RELEASE/system/` (the box's own files are in `system/tvbox/`).
-
-For example, switching on a new service on TV boxes:
+For example, adding a new setting to the settings file of boxes made before it existed:
 
 ```sh
 #!/bin/sh
-# Boxes made before the example service existed get it switched on (new cards: tvbox/install.sh does it).
+# Boxes made before COMPANION_EXAMPLE existed get it in their settings file (new cards: tvbox/install.sh adds it).
 [ "$COMPANION_KIND" = tvbox ] || exit 0
-# Steps run before the new version's system files are put in place, so this one puts its file in place itself.
-install -m 0644 "$COMPANION_RELEASE/system/tvbox/companion-tvbox-example.service" "$COMPANION_ROOT/etc/systemd/system/"
-systemctl --root="$COMPANION_ROOT" enable companion-tvbox-example.service
+settings="$COMPANION_ROOT/etc/default/companion"
+grep -q '^COMPANION_EXAMPLE=' "$settings" || printf 'COMPANION_EXAMPLE=on\n' >> "$settings"
 ```
 
-`COMPANION_KIND` is `pi` or `tvbox`, so a step meant for one kind does nothing on the other.
+- `COMPANION_KIND` is `pi` or `tvbox`, so a step meant for one kind does nothing on the other.
+- It checks before changing, so running it twice (after a power cut, say) does no harm.
+- **Steps run before the new version's system files are put in place.** A step that needs one of those files
+  must put it in place itself, from `$COMPANION_RELEASE/system/` (the box's own files are in `system/tvbox/`).
 
 ## Check it
 
@@ -134,7 +161,8 @@ systemctl --root="$COMPANION_ROOT" enable companion-tvbox-example.service
    or push to a branch and look at its **Tests** on GitHub. They fail, and say what to add, when:
    - a file in `device/` or `tvbox/` is on no list;
    - the build's list and the updater's list disagree;
-   - a card installer leaves out a file that updates carry.
+   - a card installer leaves out a file that updates carry;
+   - `SWITCHED_ON` and the services the card installers switch on disagree.
 2. **Try it on your own device.** In the release desk, choose the branch under **Build from**, then press
    **Show the file**. On the device's settings page, go to Device → Software → choose an update file. More in
    `docs/32-updates.md`, "Working on a branch".

@@ -1312,3 +1312,27 @@ rejected. Settled entries are not reopened without new evidence.
 - Rejected: a check that blocks merges while builds run (merges should not have to wait on builds); test builds
   published to a separate "test" update repository (one more repository to look after, for a device that can take
   a file from its settings page anyway).
+
+## D-083 — The system's files are always the running version's own
+
+- Date: 2026-12-05
+- Decision: each version carries its own list of its system files (`system/files.json`: its name in the
+  version's system folder, its place on the device, its mode, and whether it is a service switched on), made by
+  the update build from the device updater's table (`device/updater/companion-update.py --system-files`, also
+  used by the card installers for a card's first version). Whenever a device switches versions (an update,
+  going back, or a failed update undone), the updater puts the incoming version's files in place, takes away
+  those the outgoing version listed and it does not (stopping and switching off a service first), and switches
+  on services new in it (`SWITCHED_ON`, matching what the card installers switch on). Services both versions
+  have keep their state, so a TV box keeps its USB services off.
+- Why: the program kept two versions, but the system files copied out of them were only ever added and replaced,
+  so a file a newer version dropped stayed (a renamed service kept running beside its new name), and, since
+  the updater used its own table, a file new in a version arrived only with the next update.
+- Safety: a list may name only plain names in the version's system folder and places system files go
+  (`SYSTEM_PLACES`), with a system file's modes; the updater's own services and the two it checks are never
+  stopped or taken away; a version whose files cannot be known (no system folder) is only installed, never
+  taken from. Versions made before lists existed are read with the updater's own table, for the files they have.
+- Touch and non-touch need nothing here: the touch edition is a setting in the device's own settings file,
+  which updates never change; both editions take the same updates.
+- Rejected: a one-off step for each removed or new service (easy to forget, and steps run before the new
+  files are in place); keeping a record on the device of what was installed (each version's own list also
+  serves going back, and travels with the version).

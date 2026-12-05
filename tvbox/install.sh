@@ -105,6 +105,8 @@ install -m 0644 "$HERE/config/companion-tvbox-sound.service" "$HERE/config/compa
     "$HERE/config/companion-tvbox-install.service" "$RELEASE/system/tvbox/"
 install -m 0755 "$HERE/bin/stage-in-weston" "$HERE/bin/companion-tvbox-screen" "$HERE/bin/companion-tvbox-sound" \
     "$HERE/bin/companion-tvbox-cec" "$HERE/bin/companion-tvbox-install" "$HERE/check-on-box.sh" "$RELEASE/system/tvbox/"
+# The version's list of its system files, with the box's own (in place of the Pi's that device/install.sh wrote).
+python3 "$REPO/device/updater/companion-update.py" --system-files tvbox > "$RELEASE/system/files.json"
 
 if [ "$IMAGE" = 1 ]; then
     say "TV box: locking the image"

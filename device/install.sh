@@ -145,6 +145,9 @@ install -m 0755 "$REPO/device/updater/companion-update.py" "$STAGING/system/comp
 # Whole-system updates' part in the start-up system (docs/32-updates.md, "Whole-system updates").
 install -m 0755 "$REPO/device/system-update/companion-system-update" "$REPO/device/system-update/initramfs-hook" \
     "$REPO/device/system-update/initramfs-premount" "$STAGING/system/"
+# The version's own list of its system files, as updates carry it: the updater puts exactly these in place, and
+# takes away the ones a version no longer has (ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md). A TV box's replaces it.
+python3 "$REPO/device/updater/companion-update.py" --system-files pi > "$STAGING/system/files.json"
 # One-off steps for devices made before a change (docs/32-updates.md, "One-off steps"): every version
 # carries them; each runs once on each device that has not run it.
 install -d "$STAGING/steps"

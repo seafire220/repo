@@ -109,6 +109,19 @@ SYSTEM_FILES = {
     "initramfs-hook": "device/system-update/initramfs-hook",
     "initramfs-premount": "device/system-update/initramfs-premount",
 }
+UPDATER = os.path.join(REPO, "device", "updater", "companion-update.py")
+
+
+def system_files_list(kind):
+    """The list a version's system folder keeps (system/files.json): its system files, where each goes, and the
+    services switched on, from the device's updater, which says where each goes."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("companion_update_list", UPDATER)
+    updater = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(updater)
+    return {"format": 1, "files": updater.system_files_list(kind)}
+
+
 # Programs every update carries as bin/<name>, beside the stage program.
 PROGRAMS = ("device/usb/companion-usb-gadget", "device/readonly/companion-data-check",
             "device/readonly/companion-firstboot")
@@ -311,6 +324,9 @@ def _payload(version, stage_binary, requirements=None, wheels=None, models=None,
             for name, source in TVBOX_FILES.items():
                 with open(os.path.join(REPO, source), "rb") as f:
                     _add(tar, "system/tvbox/" + name, f.read(), 0o644 if "." in name and not name.endswith(".sh") else 0o755)
+        # The version's own list of its system files, so a device puts exactly these in place, and takes away the
+        # ones the version before had and this one does not (device/updater/companion-update.py).
+        _add(tar, "system/files.json", (json.dumps(system_files_list(kind), indent=1) + "\n").encode())
         for name in steps():
             with open(os.path.join(STEPS, name), "rb") as f:
                 _add(tar, "steps/" + name, f.read(), 0o755)

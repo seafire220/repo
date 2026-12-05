@@ -1,5 +1,6 @@
 """The device's own files: the USB connection to a computer, and how updates install system files."""
 import importlib.util
+import json
 import os
 import re
 import stat
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -210,6 +212,148 @@ class SystemFilesTest(unittest.TestCase):
                          "\"$RELEASE/system/tvbox/\"). How, step by step: ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md")
 
 
+
+
+class SystemFilesFollowTheVersionTest(unittest.TestCase):
+    """The system's files are always the running version's own: its files go in, those the version before had and
+    it does not are taken away (a service stopped and switched off first), and services new in it are switched on.
+    Going back does the reverse. Nothing piles up from update to update."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.dir.name, "root")
+        self.calls = os.path.join(self.dir.name, "systemctl.log")
+        systemctl = os.path.join(self.dir.name, "systemctl")
+        with open(systemctl, "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> %s\n' % self.calls)
+        os.chmod(systemctl, 0o755)
+        with unittest.mock.patch.dict(os.environ, {"COMPANION_ETC": self.root, "COMPANION_SYSTEMCTL": systemctl,
+                                                   "COMPANION_APP": os.path.join(self.dir.name, "opt")}):
+            spec = importlib.util.spec_from_file_location(
+                "updater_follows", os.path.join(REPO, "device", "updater", "companion-update.py"))
+            self.updater = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.updater)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def version(self, name, files, listed=True):
+        """A version's folder whose system folder holds `files` ({source: (place, mode, switched on)}), listed in
+        its files.json unless `listed` is False."""
+        release = os.path.join(self.dir.name, "opt", "releases", name)
+        os.makedirs(os.path.join(release, "system", "tvbox"))
+        entries = []
+        for source, (path, mode, enable) in files.items():
+            with open(os.path.join(release, "system", source), "w") as f:
+                f.write("%s of version %s\n" % (source, name))
+            entries.append(dict({"source": source, "path": path, "mode": mode}, **({"enable": True} if enable else {})))
+        if listed:
+            with open(os.path.join(release, "system", "files.json"), "w") as f:
+                json.dump({"format": 1, "files": entries}, f)
+        return release
+
+    def at(self, path):
+        return os.path.join(self.root, path)
+
+    def calls_made(self):
+        """What systemctl was asked since the last look."""
+        if not os.path.isfile(self.calls):
+            return []
+        with open(self.calls) as f:
+            calls = f.read().splitlines()
+        os.remove(self.calls)
+        return calls
+
+    def test_a_file_the_next_version_does_not_have_is_taken_away_and_comes_back_going_back(self):
+        unit = "etc/systemd/system/"
+        one = self.version("1", {"companion-core.service": (unit + "companion-core.service", 0o644, True),
+                                 "companion-old.service": (unit + "companion-old.service", 0o644, True),
+                                 "50-old.rules": ("etc/udev/rules.d/50-old.rules", 0o644, False)})
+        two = self.version("2", {"companion-core.service": (unit + "companion-core.service", 0o644, True),
+                                 "companion-new.service": (unit + "companion-new.service", 0o644, True)})
+        self.updater.install_system_files(one)                     # the card's first version
+        self.assertTrue(os.path.isfile(self.at(unit + "companion-old.service")))
+        self.assertEqual(self.calls_made(), ["daemon-reload"], "a first version switches nothing on: its card did")
+
+        self.updater.install_system_files(two, one)                # an update
+        self.assertFalse(os.path.exists(self.at(unit + "companion-old.service")))
+        self.assertFalse(os.path.exists(self.at("etc/udev/rules.d/50-old.rules")))
+        self.assertTrue(os.path.isfile(self.at(unit + "companion-new.service")))
+        self.assertEqual(self.calls_made(), ["disable --now companion-old.service", "daemon-reload",
+                                             "enable --now companion-new.service"])
+
+        self.updater.install_system_files(one, two)                # going back
+        self.assertTrue(os.path.isfile(self.at(unit + "companion-old.service")))
+        self.assertTrue(os.path.isfile(self.at("etc/udev/rules.d/50-old.rules")))
+        self.assertFalse(os.path.exists(self.at(unit + "companion-new.service")))
+        self.assertEqual(self.calls_made(), ["disable --now companion-new.service", "daemon-reload",
+                                             "enable --now companion-old.service"])
+        with open(self.at(unit + "companion-core.service")) as f:
+            self.assertEqual(f.read(), "companion-core.service of version 1\n", "the files both have: the running one's")
+
+    def test_a_service_both_versions_have_is_left_as_it_is(self):
+        usb = {"companion-usb.service": ("etc/systemd/system/companion-usb.service", 0o644, True)}
+        one, two = self.version("1", usb), self.version("2", usb)
+        self.updater.install_system_files(one)
+        self.calls_made()
+        self.updater.install_system_files(two, one)
+        self.assertEqual(self.calls_made(), ["daemon-reload"], "a TV box keeps the USB connection's services off")
+
+    def test_the_updaters_own_services_and_other_places_are_never_taken_away(self):
+        unit = "etc/systemd/system/"
+        one = self.version("1", {"companion-update.path": (unit + "companion-update.path", 0o644, True),
+                                 "companion-core.service": (unit + "companion-core.service", 0o644, True)})
+        two = self.version("2", {})
+        with open(os.path.join(two, "system", "files.json"), "w") as f:
+            json.dump({"format": 1, "files": [
+                {"source": "x.conf", "path": "etc/x.conf", "mode": 0o644},                    # not a system file's place
+                {"source": "../../evil", "path": unit + "evil.service", "mode": 0o644},        # not in its system folder
+                {"source": "y.service", "path": unit + "../../../etc/shadow", "mode": 0o644},  # climbing out
+                {"source": "z.service", "path": "/" + unit + "z.service", "mode": 0o644},      # from the top
+                {"source": "w.service", "path": unit + "w.service", "mode": 0o4755}]}, f)      # not a system file's mode
+        self.assertEqual(self.updater.system_files_of(two), [], "none of these is put in place")
+        self.updater.install_system_files(one)
+        self.calls_made()
+        self.updater.install_system_files(two, one)
+        for name in ("companion-update.path", "companion-core.service"):
+            self.assertTrue(os.path.isfile(self.at(unit + name)), "kept: %s" % name)
+        self.assertEqual(self.calls_made(), [], "nothing stopped or switched off")
+
+    def test_a_version_from_before_versions_listed_their_files(self):
+        unit = "etc/systemd/system/"
+        old = self.version("1", {"companion-usb.service": ("ignored", 0o644, False),
+                                 "99-companion-backlight.rules": ("ignored", 0o644, False)}, listed=False)
+        found = self.updater.system_files_of(old)
+        self.assertEqual(sorted((e["source"], e["path"]) for e in found), [
+            ("99-companion-backlight.rules", "etc/udev/rules.d/99-companion-backlight.rules"),
+            ("companion-usb.service", unit + "companion-usb.service")], "this updater's list, for the files it has")
+        software_only = os.path.join(self.dir.name, "opt", "releases", "0")
+        os.makedirs(software_only)
+        self.assertIsNone(self.updater.system_files_of(software_only), "no system folder: not known")
+        two = self.version("2", {"companion-new.service": (unit + "companion-new.service", 0o644, True)})
+        self.updater.install_system_files(two, software_only)
+        self.assertEqual(self.calls_made(), ["daemon-reload"], "from a version not known, nothing is switched on or off")
+
+    def test_the_lists_agree_with_the_card_installers(self):
+        for kind in ("pi", "tvbox"):
+            for entry in self.updater.system_files_list(kind):
+                self.assertTrue(self.updater._good_entry(entry), entry)
+
+        def units(text, verb):
+            text = text.replace("\\\n", " ")
+            return {word for found in re.findall(r"systemctl %s ([^\n|&;]*)" % verb, text) for word in found.split()
+                    if word.startswith("companion-")}
+        with open(os.path.join(REPO, "device", "install.sh"), encoding="utf-8") as f:
+            pi = f.read()
+        with open(os.path.join(REPO, "tvbox", "install.sh"), encoding="utf-8") as f:
+            box = f.read()
+        self.assertEqual(self.updater.SWITCHED_ON["pi"], units(pi, "enable"))
+        self.assertEqual(self.updater.SWITCHED_ON["tvbox"], (units(pi, "enable") - units(box, "disable")) | units(box, "enable"))
+        self.assertIn('--system-files pi > "$STAGING/system/files.json"', pi)
+        self.assertIn('--system-files tvbox > "$RELEASE/system/files.json"', box)
+        out = subprocess.run([sys.executable, os.path.join(REPO, "device", "updater", "companion-update.py"),
+                              "--system-files", "tvbox"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), {"format": 1, "files": self.updater.system_files_list("tvbox")})
 
 
 class ReadOnlySystemTest(unittest.IsolatedAsyncioTestCase):

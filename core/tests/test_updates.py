@@ -260,6 +260,13 @@ class SignatureTest(unittest.TestCase):
                      "companion-tvbox-sound.service", "check-on-box.sh"):
             self.assertIn("system/tvbox/" + name, box, "the box's own files go with its updates")
         self.assertFalse([n for n in pi if n.startswith("system/tvbox/")], "and only with its updates")
+        installer = load_installer()
+        for payload, kind in ((pi, "pi"), (box, "tvbox")):
+            listed = json.loads(payload["system/files.json"])
+            self.assertEqual(listed, {"format": 1, "files": installer.system_files_list(kind)},
+                             "each version lists its own system files, as the device's updater has them")
+            for entry in listed["files"]:
+                self.assertIn("system/" + entry["source"], payload, "and carries each one it lists")
         self.assertEqual(set(self.shop.tool.TVBOX_FILES), set(load_installer().TVBOX_FILES),
                          "the installer knows where each of the box's files goes")
 
@@ -540,6 +547,56 @@ class InstallerTest(unittest.TestCase):
         code, status = self.run_installer({"do": "rollback"})
         self.assertEqual((code, status["state"]), (0, "installed"), status)
         self.assertEqual((self.where("current"), self.where("previous")), ("releases/2026.11.20", "releases/2026.12.1"))
+
+    def test_the_system_files_are_the_running_versions_own_going_forward_or_back(self):
+        """A file the version before had and the new one does not is taken away (a service stopped and switched off
+        first), a service new in it is switched on, one both have is left as it is; going back does the reverse."""
+        installer = load_installer()
+        # The card's first version, as a card installer leaves it, with its own list: one service that has been
+        # taken out of the software since, and without one added since.
+        first = os.path.join(self.app, "releases", "2026.11.20")
+        os.makedirs(os.path.join(first, "system"))
+        for part in ("core", "bin", "share"):
+            os.rename(os.path.join(self.app, part), os.path.join(first, part))
+            os.symlink(os.path.join("current", part), os.path.join(self.app, part))
+        os.symlink(os.path.join("releases", "2026.11.20"), os.path.join(self.app, "current"))
+        files = [e for e in installer.system_files_list("pi") if not e["path"].endswith("/companion-usb-dhcp.service")]
+        files.append({"source": "companion-old.service", "path": "etc/systemd/system/companion-old.service",
+                      "mode": 0o644, "enable": True})
+        for entry in files:
+            with open(os.path.join(first, "system", entry["source"]), "w") as f:
+                f.write("[Unit]\nDescription=%s of the first version\n" % entry["source"])
+        with open(os.path.join(first, "system", "files.json"), "w") as f:
+            json.dump({"format": 1, "files": files}, f)
+        units = os.path.join(self.etc, "etc", "systemd", "system")
+        os.makedirs(units)
+        old, dhcp = os.path.join(units, "companion-old.service"), os.path.join(units, "companion-usb-dhcp.service")
+        with open(old, "w") as f:
+            f.write("[Unit]\n")
+
+        Health.version = "2026.12.1"
+        code, status = self.run_installer({"do": "install", "bundle": self.bundle("2026.12.1")})
+        self.assertEqual((code, status["state"]), (0, "installed"), status)
+        self.assertFalse(os.path.exists(old), "taken away: the new version does not have it")
+        self.assertTrue(os.path.isfile(dhcp), "new in this version")
+        with open(self.calls) as f:
+            calls = f.read().splitlines()
+        os.remove(self.calls)
+        self.assertIn("disable --now companion-old.service", calls)
+        self.assertIn("enable --now companion-usb-dhcp.service", calls)
+        self.assertFalse([c for c in calls if c.startswith(("enable", "disable")) and "companion-usb.service" in c],
+                         "both have it: left as it is")
+        self.assertTrue(os.path.isfile(os.path.join(self.app, "releases", "2026.12.1", "system", "files.json")))
+
+        Health.version = "2026.11.20"
+        code, status = self.run_installer({"do": "rollback"})
+        self.assertEqual((code, status["state"]), (0, "installed"), status)
+        self.assertTrue(os.path.isfile(old), "going back puts it back")
+        self.assertFalse(os.path.exists(dhcp), "and takes away what only the newer version had")
+        with open(self.calls) as f:
+            calls = f.read().splitlines()
+        self.assertIn("disable --now companion-usb-dhcp.service", calls)
+        self.assertIn("enable --now companion-old.service", calls)
 
     def test_models_an_update_brings_are_put_where_the_device_keeps_them(self):
         models = os.path.join(self.dir.name, "models-src")

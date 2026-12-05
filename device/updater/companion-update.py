@@ -17,7 +17,9 @@ There are two kinds of update.
 An ordinary update carries the device's own software. Each version lives in /opt/companion/releases/<version>;
 `current` and `previous` point at two of them, and `core`, `bin` and `share` point into `current`.
 Installing puts the new version beside the running one, switches `current` to it, restarts the services and
-waits for the new version to answer; if it does not, it switches back. Characters, memories, keys and
+waits for the new version to answer; if it does not, it switches back. Each switch also makes the system files
+the version's own (from its system/files.json): its files put in place, the outgoing version's that it does not
+have taken away (services stopped first), and services new in it switched on. Characters, memories, keys and
 settings (in /var/lib/companion) are never touched. An ordinary update may also carry operating-system
 packages (os/*.deb) and one-off steps (steps/*.sh, each run once on each device): then a copy of the system
 partition is kept first, the change is made, and the device restarts to try it; if the changed system does
@@ -105,6 +107,24 @@ TVBOX_FILES = {
     "companion-tvbox-install": ("usr/local/lib/companion-tvbox/companion-tvbox-install", 0o755),
     "check-on-box.sh": ("usr/local/lib/companion-tvbox/check-on-box.sh", 0o755),
 }
+# The services each kind of device has switched on, as its card installer leaves them. One that is new in a
+# version is switched on when a device takes that version (or goes back to it); a service already there is left
+# as it is (a TV box keeps the USB connection's services off).
+SWITCHED_ON = {
+    "pi": {"companion-core.service", "companion-stage.service", "companion-update.path", "companion-update-boot.service",
+           "companion-usb.service", "companion-usb-dhcp.service"},
+    "tvbox": {"companion-core.service", "companion-stage.service", "companion-update.path",
+              "companion-update-boot.service", "companion-tvbox-sound.service", "companion-tvbox-cec.service",
+              "companion-tvbox-install.service"},
+}
+# Where a version's system files may go: the only places one is ever put, or taken away from.
+SYSTEM_PLACES = ("etc/systemd/system/", "etc/udev/rules.d/", "etc/polkit-1/rules.d/",
+                 "usr/lib/NetworkManager/system-connections/", "usr/local/lib/companion-tvbox/")
+# Never taken away or switched off, whatever a version lists: the updater's own services, and the two it checks.
+KEPT_SERVICES = {"companion-update.service", "companion-update.path", "companion-update-boot.service",
+                 "companion-core.service", "companion-stage.service"}
+SOURCE_NAME = re.compile(r"^(tvbox/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+UNIT_KINDS = (".service", ".path", ".timer", ".socket")
 MAX_UPDATE = 700 * 1024 * 1024
 # A whole system, as GitHub releases allow one file to be (2 GiB).
 MAX_SYSTEM_UPDATE = 2 * 1024 * 1024 * 1024
@@ -566,20 +586,79 @@ def make_startup_system(kernel="all"):
     log("the start-up system was made again with the whole-system updater")
 
 
-def install_system_files(release):
+def system_files_list(kind):
+    """The system files a version for `kind` ("pi" or "tvbox") puts on the device, as the version lists them in
+    its system/files.json: [{"source": its name in system/, "path": its place, "mode", "enable": switched on}]."""
+    files = [{"source": name, "path": path, "mode": 0o600 if name.endswith(".nmconnection") else 0o644}
+             for name, path in SYSTEM_FILES.items()]
+    if kind == "tvbox":
+        files += [{"source": "tvbox/" + name, "path": path, "mode": mode} for name, (path, mode) in TVBOX_FILES.items()]
+    for entry in files:
+        if _unit_of(entry["path"]) in SWITCHED_ON.get(kind, ()):
+            entry["enable"] = True
+    return files
+
+
+def _unit_of(path):
+    """The service a system file is (its name), if it is one: a unit in etc/systemd/system itself."""
+    folder, name = os.path.split(path)
+    return name if folder == "etc/systemd/system" and name.endswith(UNIT_KINDS) else None
+
+
+def _good_entry(entry):
+    """Whether a listed system file is one this updater puts in place: a plain name in the version's system folder,
+    going to one of the places system files go, with a mode a system file has."""
+    if not isinstance(entry, dict):
+        return False
+    path, source, mode = entry.get("path"), entry.get("source"), entry.get("mode")
+    return (isinstance(path, str) and isinstance(source, str) and isinstance(mode, int) and not isinstance(mode, bool)
+            and mode in (0o600, 0o644, 0o755) and bool(SOURCE_NAME.match(source)) and path == os.path.normpath(path)
+            and not os.path.isabs(path) and ".." not in path.split("/") and path.startswith(SYSTEM_PLACES))
+
+
+def system_files_of(release):
+    """The system files `release` (a version's folder) puts on the device, from its own list (system/files.json);
+    for a version made before versions listed theirs, the files of this updater's list that it has. None when it
+    cannot be known: a version with no system folder (software installed before updates existed)."""
+    if not release:
+        return None
+    folder = os.path.join(release, "system")
+    listed = os.path.join(folder, "files.json")
+    if os.path.isfile(listed) and not os.path.islink(listed):
+        try:
+            with open(listed, encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("format") == 1 and isinstance(data.get("files"), list):
+                files = [entry for entry in data["files"] if _good_entry(entry)]
+                if len(files) != len(data["files"]):
+                    log("note: %s lists files this updater does not put in place; they were left out" % listed)
+                return files
+        except (OSError, ValueError, AttributeError):
+            pass
+        log("note: %s cannot be read; this updater's own list is used" % listed)
+    if not os.path.isdir(folder):
+        return None
+    return [entry for entry in system_files_list(device_kind())
+            if os.path.isfile(os.path.join(folder, entry["source"]))]
+
+
+def install_system_files(release, previous=None):
     """The version's own system files (services, permissions, the updater; and on a TV box its own files),
-    where they belong."""
+    where they belong. Coming from `previous` (the version that ran until now), the files it had that `release`
+    does not are taken away (a service stopped and switched off first), and the services new in `release` are
+    switched on: the system's files are always the running version's own, going forward or back."""
     folder = os.path.join(release, "system")
     changed = False
+    incoming = system_files_of(release)
+    outgoing = None
+    if previous and os.path.realpath(previous) != os.path.realpath(release):
+        outgoing = system_files_of(previous)
     if os.path.isdir(folder):
-        wanted = [(os.path.join(folder, name), destination, 0o600 if name.endswith(".nmconnection") else 0o644)
-                  for name, destination in SYSTEM_FILES.items()]
-        wanted += [(os.path.join(folder, "tvbox", name), destination, mode)
-                   for name, (destination, mode) in TVBOX_FILES.items()]
-        for source, destination, mode in wanted:
+        for entry in incoming or []:
+            source = os.path.join(folder, entry["source"])
             if not os.path.isfile(source) or os.path.islink(source):
                 continue
-            changed |= _install_file(source, os.path.join(ETC, destination), mode)
+            changed |= _install_file(source, os.path.join(ETC, entry["path"]), entry["mode"])
         updater = os.path.join(folder, "companion-update.py")
         if os.path.isfile(updater):
             own = os.path.join(APP, "updater", "companion-update.py")
@@ -592,8 +671,28 @@ def install_system_files(release):
             install_startup_files(folder)
         except ValueError as error:
             log("note: %s" % error)          # the software itself still works; whole-system updates wait
+    switch_on = []
+    if incoming is not None and outgoing is not None:
+        had = {entry["path"] for entry in outgoing}
+        have = {entry["path"] for entry in incoming}
+        for path in sorted(had - have):
+            unit = _unit_of(path)
+            if unit in KEPT_SERVICES:
+                continue
+            if unit:
+                systemctl("disable", "--now", unit)
+            target = os.path.join(ETC, path)
+            if os.path.isfile(target) or os.path.islink(target):
+                os.remove(target)
+                changed = True
+                log("took away %s, which this version does not have" % path)
+        switch_on = [_unit_of(entry["path"]) for entry in incoming
+                     if entry.get("enable") is True and entry["path"] not in had and _unit_of(entry["path"])]
     if changed:
         systemctl("daemon-reload")
+    for unit in switch_on:
+        systemctl("enable", "--now", unit)
+        log("switched on %s, which this version has and the one before did not" % unit)
 
 
 def _same(a, b):
@@ -638,8 +737,9 @@ def systemctl(*args):
 
 
 def switch_to(release, restart=True):
-    """Make `release` the running version: its system files, `current`, the services restarted."""
-    install_system_files(release)
+    """Make `release` the running version: its system files (in place of the outgoing version's), `current`, the
+    services restarted."""
+    install_system_files(release, release_of("current"))
     link(os.path.join(APP, "current"), os.path.relpath(release, APP))
     for part in ("core", "bin", "share"):
         if not os.path.islink(os.path.join(APP, part)):
@@ -1422,6 +1522,14 @@ def _remove(path):
 
 
 def main():
+    if sys.argv[1:2] == ["--system-files"]:
+        # For the card installers: the list a version's system folder keeps (system/files.json).
+        kind = sys.argv[2] if len(sys.argv) > 2 else ""
+        if kind not in SWITCHED_ON:
+            print("usage: companion-update.py --system-files pi|tvbox", file=sys.stderr)
+            return 2
+        print(json.dumps({"format": 1, "files": system_files_list(kind)}, indent=1))
+        return 0
     if "--boot" in sys.argv[1:]:
         try:
             code = system_after_boot()

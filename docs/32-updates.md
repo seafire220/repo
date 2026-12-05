@@ -52,7 +52,7 @@ Each version lives in its own folder, `/opt/companion/releases/<version>`:
 - `current` points at the running version and `previous` at the one before;
 - `core`, `bin` and `share` point into `current`.
 
-Installing switches `current` in one step. Going back switches it again. A version carries its own system files (services, permissions), and those are installed with it, so going back restores them too.
+Installing switches `current` in one step. Going back switches it again. A version carries its own system files (services, permissions) and its own list of them (`system/files.json`), and the device's system files are always the running version's: switching to a version puts its files in place, takes away those the outgoing version had and it does not (a service stopped and switched off first), and switches on services new in it. Going back does the reverse, so nothing piles up from update to update (ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md, "How the device keeps its system files").
 
 **"Starts properly"** means both of these:
 - within two and a half minutes, the service answers `/api/health` with the new version;
@@ -458,7 +458,7 @@ the two files attached). Until its first release, boxes find nothing there and c
 - The key is checked twice: by the service that downloads, and again by the root installer. The installer never trusts the service's word.
 - The installer first copies an ordinary update where only root can reach it (`/data/system-update` on a Pi, `/.companion-system-update` on a TV box), and checks and installs that copy, so the service that downloaded it cannot change it in between. A whole-system update is moved there instead (it is large), and the start-up system checks its contents against the signed hash once more just before using it, when nothing else is running.
 - The update file's contents are unpacked only inside the new version's folder. Paths that would escape, and links of any kind, are refused.
-- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule, the updater and its start-up part (and on a TV box, its own fixed list in `tvbox/`). Operating-system packages and one-off steps change more, and so come with a copy of the system to go back to.
+- Only a fixed list of system files can be installed: the device's own services, the update units, its permission rule, the updater and its start-up part (and on a TV box, its own fixed list in `tvbox/`). A version's own list may name only files in its system folder and places system files go (systemd units, udev and polkit rules, NetworkManager's connections, the box's helpers); the updater takes away only files in those places that the outgoing version listed, and never stops or takes away its own services or the two it checks. Operating-system packages and one-off steps change more, and so come with a copy of the system to go back to.
 - A whole-system update must carry your key, an update address and the start-up part, or the release tool will not sign it: devices that put it in would otherwise be locked out of later updates.
 - Tests never touch the computer they run on: away from a device (`COMPANION_ETC` moved), the installer neither restarts it, makes its start-up system again, nor copies or changes its system.
 - The update address can be plain or hijacked; it doesn't matter. Only your signature does.
