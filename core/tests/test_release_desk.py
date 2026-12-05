@@ -1,0 +1,457 @@
+"""The release desk (device/release-desk/desk.py, docs/32-updates.md "The release desk"): its answers about what
+the devices are offered, starting builds, publishing what they made (to the devices or as a draft), drafts, files
+chosen on the page, and that it answers nobody but the browser it opened. GitHub's command-line tool is stood in
+for by FAKE_GH, which keeps GitHub's side (releases, workflow runs, artifacts) in a JSON file."""
+import fcntl
+import http.client
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from test_updates import REPO, Workshop  # noqa: E402
+
+DESK = os.path.join(REPO, "device", "release-desk", "desk.py")
+PI_REPO, TV_REPO, PROJECT = "seafire220/update-repo", "seafire220/update-repo-tv", "seafire220/repo"
+
+FAKE_GH = r'''import datetime, fcntl, json, os, re, shutil, sys
+args = sys.argv[1:]
+path = os.environ["GH_FAKE_STATE"]
+lock = open(path + ".lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)            # the desk asks several things at once
+with open(path) as f:
+    s = json.load(f)
+s["calls"].append(args)
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def done(text="", code=0, err=""):
+    with open(path + ".new", "w") as f:
+        json.dump(s, f)
+    os.replace(path + ".new", path)
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    if text:
+        print(text)
+    if err:
+        sys.stderr.write(err + "\n")
+    sys.exit(code)
+
+
+NAMES = {"make-update.yml": "Make an update", "make-tvbox-update.yml": "Make a TV box update",
+         "make-image.yml": "Make a device image", "make-tvbox-image.yml": "Make a TV box image"}
+if args == ["--version"]:
+    done("gh version 2.99.0 (fake)")
+if args[:2] == ["auth", "status"]:
+    done(code=0 if s["login"] else 1)
+if args[:2] == ["run", "download"]:
+    name = args[args.index("--name") + 1]
+    folder = args[args.index("--dir") + 1]
+    os.makedirs(folder, exist_ok=True)
+    shutil.copy(s["files"][name], folder)
+    done()
+if args[:2] == ["release", "create"]:
+    tag, repo = args[2], args[args.index("--repo") + 1]
+    draft = "--draft" in args
+    files = [a for a in args[args.index("--notes") + 2:] if a not in ("--draft", "--latest")]
+    s["next"] += 1
+    item = {"id": s["next"], "tag_name": tag, "draft": draft, "body": args[args.index("--notes") + 1],
+            "created_at": now, "published_at": None if draft else now, "latest": not draft,
+            "html_url": "https://github.com/%s/releases/%s" % (repo, "untagged-%d" % s["next"] if draft else "tag/" + tag),
+            "assets": [{"name": os.path.basename(f)} for f in files]}
+    for other in s["releases"].setdefault(repo, []):
+        if not draft:
+            other["latest"] = False
+    s["releases"][repo].insert(0, item)
+    done(item["html_url"])
+if args[0] != "api" or not s["login"]:
+    done(code=1, err="gh: unexpected call or not signed in")
+rest, method = args[1:], "GET"
+if rest[0] == "-X":
+    method, rest = rest[1], rest[2:]
+target, fields = rest[0].split("?")[0], {}
+for i, a in enumerate(rest):
+    if a in ("-f", "-F"):
+        k, _, v = rest[i + 1].partition("=")
+        fields[k] = v
+if target == "user":
+    done(json.dumps({"login": s["login"]}))
+m = re.fullmatch(r"repos/([^/]+/[^/]+)/releases(?:/(latest|\d+))?", target)
+if m:
+    repo, which = m.groups()
+    items = s["releases"].setdefault(repo, [])
+    if method == "GET" and which is None:
+        done(json.dumps(items))
+    if method == "GET" and which == "latest":
+        found = [r for r in items if r.get("latest") and not r["draft"]]
+        if not found:
+            done(code=1, err="gh: Not Found (HTTP 404)")
+        done(json.dumps(found[0]))
+    item = next((r for r in items if str(r["id"]) == which), None)
+    if not item:
+        done(code=1, err="gh: Not Found (HTTP 404)")
+    if method == "PATCH":
+        item["draft"] = fields.get("draft") != "false" and item["draft"]
+        item["published_at"] = now
+        if fields.get("make_latest") == "true":
+            for r in items:
+                r["latest"] = False
+            item["latest"] = True
+        done(json.dumps(item))
+    if method == "DELETE":
+        items.remove(item)
+        done()
+m = re.fullmatch(r"repos/([^/]+/[^/]+)/actions/runs(?:/(\d+)/(artifacts|jobs))?", target)
+if m and method == "GET":
+    if m.group(2) is None:
+        for run in s["runs"]:          # each look moves a build on: queued, then building, then built
+            if run["status"] == "queued":
+                run["status"] = "in_progress"
+            elif run["status"] == "in_progress":
+                run.update(status="completed", conclusion="success", updated_at=now)
+                s["artifacts"][str(run["id"])] = [{"name": n, "size_in_bytes": 1234567, "expired": False,
+                                                   "expires_at": "2030-01-01T00:00:00Z"} for n in run.pop("makes")]
+        done(json.dumps({"workflow_runs": s["runs"]}))
+    if m.group(3) == "artifacts":
+        done(json.dumps({"artifacts": s["artifacts"].get(m.group(2), [])}))
+    done(json.dumps({"jobs": [{"steps": [{"name": "Run the tests", "status": "in_progress"},
+                                         {"name": "Build the screen program", "status": "queued"}]}]}))
+m = re.fullmatch(r"repos/([^/]+/[^/]+)/actions/workflows/([^/]+)/dispatches", target)
+if m and method == "POST":
+    workflow = m.group(2)
+    inputs = {k[7:-1]: v for k, v in fields.items() if k.startswith("inputs[")}
+    v = inputs["version"]
+    makes = {"make-update.yml": ["companion-%s-unsigned" % v], "make-tvbox-update.yml": ["companion-tvbox-%s-unsigned" % v],
+             "make-image.yml": ["companion-%s-system-unsigned" % v, "companion-%s-image" % v],
+             "make-tvbox-image.yml": ["companion-tvbox-%s-system-unsigned" % v]}[workflow]
+    s["next"] += 1
+    s["runs"].insert(0, {"id": s["next"], "path": ".github/workflows/" + workflow, "name": NAMES[workflow],
+                         "display_title": "%s %s" % (NAMES[workflow], v), "status": "queued", "conclusion": None,
+                         "created_at": now, "run_started_at": now, "updated_at": now, "inputs": inputs,
+                         "html_url": "https://github.com/%s/actions/runs/%d" % (m.group(1), s["next"]), "makes": makes})
+    done()
+done(code=1, err="gh: unexpected call %s" % args)
+'''
+
+
+def load_desk():
+    spec = importlib.util.spec_from_file_location("release_desk", DESK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeGitHub:
+    """GitHub's side, as the fake gh keeps it."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "github.json")
+        self.save({"login": "the-maker", "calls": [], "releases": {}, "runs": [], "artifacts": {}, "files": {},
+                   "next": 100})
+        self.script = os.path.join(folder, "gh.py")
+        with open(self.script, "w") as f:
+            f.write(FAKE_GH)
+        self.env = {"COMPANION_GH": "%s %s" % (sys.executable, self.script), "GH_FAKE_STATE": self.path}
+
+    def load(self):
+        with open(self.path + ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(self.path) as f:
+                return json.load(f)
+
+    def save(self, state):
+        with open(self.path + ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(self.path + ".new", "w") as f:
+                json.dump(state, f)
+            os.replace(self.path + ".new", self.path)
+
+    def change(self, **values):
+        state = self.load()
+        state.update(values)
+        self.save(state)
+
+    def calls(self, *start):
+        return [c for c in self.load()["calls"] if c[:len(start)] == list(start)]
+
+
+class DeskTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.shop = Workshop(self.dir.name)
+        self.github = FakeGitHub(self.dir.name)
+        self.env = unittest.mock.patch.dict(os.environ, self.github.env)
+        self.env.start()
+        self.module = load_desk()
+        self.desk = self.module.Desk(self.shop.private, os.path.join(self.dir.name, "published"), PROJECT,
+                                     public_key=self.shop.public)
+        self.desk.project_copy = lambda fresh=False: {"git": True, "behind": 0, "ahead": 0, "changed": [],
+                                                      "branch": "main", "commit": "abc1234, 2026-12-05"}
+
+    def tearDown(self):
+        self.desk.close()
+        self.env.stop()
+        self.dir.cleanup()
+
+    def unsigned(self, version, kind="pi", notes="Kinder greetings"):
+        """An unsigned update as a build makes it, registered as the artifact the fake gh hands out."""
+        path = self.shop.tool.build(version, self.shop.stage, None, os.path.join(self.dir.name, "built-%s-%s" % (kind, version)),
+                                    any_arch=True, public_key=self.shop.public, unsigned=True, kind=kind, notes=notes)
+        state = self.github.load()
+        state["files"]["companion%s-%s-unsigned" % ("-tvbox" if kind == "tvbox" else "", version)] = path
+        self.github.save(state)
+        return path
+
+    def wait(self, job):
+        for _ in range(300):
+            view = self.desk.job_view(job["id"])
+            if view["state"] != "running":
+                return view
+            time.sleep(0.05)
+        self.fail("the publishing did not finish")
+
+    def test_a_first_look_shows_nothing_released_and_suggests_todays_date(self):
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["checks"]["login"], "the-maker")
+        self.assertTrue(state["checks"]["key"]["matches"], state["checks"]["key"])
+        self.assertEqual(state["kinds"]["pi"]["repository"], PI_REPO)
+        self.assertEqual(state["kinds"]["tvbox"]["repository"], TV_REPO)
+        self.assertIsNone(state["kinds"]["pi"]["offered"])
+        self.assertEqual(state["problems"], [])
+        import datetime
+        today = datetime.date.today()
+        self.assertEqual(state["suggested"], "%d.%d.%d" % (today.year, today.month, today.day))
+
+    def test_the_suggested_version_is_newer_than_anything_taken(self):
+        suggest = self.module.suggest_version
+        day = __import__("datetime").date(2026, 12, 5)
+        self.assertEqual(suggest([], day), "2026.12.5")
+        self.assertEqual(suggest(["2026.11.29.3"], day), "2026.12.5")
+        self.assertEqual(suggest(["2026.12.5"], day), "2026.12.5.2")
+        self.assertEqual(suggest(["2026.12.5.2", "2026.12.1"], day), "2026.12.5.3")
+        self.assertEqual(suggest(["2027.1.2"], day), "2027.1.2.2", "never older than what devices have")
+
+    def test_an_update_is_built_for_both_kinds_then_published_where_each_looks(self):
+        started = self.desk.start_update({"kinds": ["pi", "tvbox"], "version": "2026.12.5", "notes": "Kinder greetings"})
+        self.assertEqual(started["started"], ["pi", "tvbox"])
+        dispatches = self.github.calls("api", "-X", "POST")
+        self.assertEqual([c[3] for c in dispatches], ["repos/%s/actions/workflows/make-update.yml/dispatches" % PROJECT,
+                                                       "repos/%s/actions/workflows/make-tvbox-update.yml/dispatches" % PROJECT])
+        self.assertIn("inputs[version]=2026.12.5", dispatches[0])
+        self.assertIn("inputs[notes]=Kinder greetings", dispatches[0])
+        self.assertNotIn("inputs[os_packages]=", " ".join(dispatches[0]))
+        # The builds move on (queued, building, built), then each has its update to publish.
+        building = [b for b in self.desk.builds(fresh=True) if b["version"] == "2026.12.5"]
+        self.assertEqual({b["status"] for b in building}, {"in_progress"})
+        self.assertTrue(all(b["step"]["name"] == "Run the tests" for b in building))
+        built = {b["kind"]: b for b in self.desk.builds(fresh=True)}
+        self.assertEqual(built["pi"]["updates"][0]["artifact"], "companion-2026.12.5-unsigned")
+        self.assertEqual(built["tvbox"]["updates"][0]["artifact"], "companion-tvbox-2026.12.5-unsigned")
+        for kind in ("pi", "tvbox"):
+            self.unsigned("2026.12.5", kind)
+            job = self.desk.start_publish({"run": built[kind]["id"], "artifact": built[kind]["updates"][0]["artifact"]})
+            view = self.wait(job)
+            self.assertEqual(view["state"], "done", view)
+            self.assertEqual([s["state"] for s in view["steps"]], ["done", "done", "done"])
+            self.assertFalse(view["result"]["draft"])
+            self.assertTrue(os.path.isfile(view["result"]["file"]))
+            self.assertTrue(any(line.startswith("Version:  2026.12.5") for line in view["lines"]), view["lines"])
+        creates = self.github.calls("release", "create")
+        self.assertEqual([(c[2], c[4]) for c in creates], [("v2026.12.5", PI_REPO), ("v2026.12.5", TV_REPO)])
+        self.assertTrue(all("--latest" in c for c in creates))
+        state = self.desk.state(fresh=True)
+        for kind in ("pi", "tvbox"):
+            self.assertEqual(state["kinds"][kind]["offered"]["version"], "2026.12.5")
+            self.assertFalse(state["kinds"][kind]["offered"]["system"])
+        self.assertEqual({u["published"] for b in state["builds"] for u in b["updates"]}, {"released"})
+        self.assertEqual(state["suggested"].split(".")[:3], state["suggested"].split(".")[:3])
+        self.assertTrue(self.module.newer(state["suggested"], "2026.12.5"))
+
+    def test_a_version_devices_would_refuse_is_not_built(self):
+        self.unsigned("2026.12.5")
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})
+        build = self.desk.builds(fresh=True) and self.desk.builds(fresh=True)[0]
+        self.wait(self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.5-unsigned"}))
+        before = len(self.github.calls("api", "-X", "POST"))
+        for version, why in (("2026.12.5", "newer"), ("2026.12.4", "newer"), ("12/5", "numbers with dots")):
+            with self.assertRaisesRegex(self.module.DeskError, why):
+                self.desk.start_update({"kinds": ["pi"], "version": version})
+        with self.assertRaisesRegex(self.module.DeskError, "which devices"):
+            self.desk.start_update({"kinds": [], "version": "2026.12.6"})
+        with self.assertRaisesRegex(self.module.DeskError, "card image"):
+            self.desk.start_update({"kinds": ["pi"], "version": "2026.12.6", "os_packages": "upgrade"})
+        with self.assertRaisesRegex(self.module.DeskError, "package names"):
+            self.desk.start_update({"kinds": ["pi"], "version": "2026.12.6", "os_packages": "rm -rf",
+                                    "os_image": {"pi": "device-image-2026.11.29"}})
+        self.assertEqual(len(self.github.calls("api", "-X", "POST")), before, "nothing started")
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.6", "os_packages": "upgrade",
+                                "os_image": {"pi": "device-image-2026.11.29"}})
+        self.assertIn("inputs[os_image]=device-image-2026.11.29", self.github.calls("api", "-X", "POST")[-1])
+
+    def test_a_draft_first_then_published_or_deleted(self):
+        self.unsigned("2026.12.5")
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})
+        self.desk.builds(fresh=True)
+        build = self.desk.builds(fresh=True)[0]
+        view = self.wait(self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.5-unsigned",
+                                                  "draft": True, "notes": "Try me"}))
+        self.assertEqual(view["state"], "done", view)
+        self.assertTrue(view["result"]["draft"])
+        self.assertIn("--draft", self.github.calls("release", "create")[0])
+        state = self.desk.state(fresh=True)
+        self.assertIsNone(state["kinds"]["pi"]["offered"], "devices do not see a draft")
+        draft = state["kinds"]["pi"]["drafts"][0]
+        self.assertEqual((draft["version"], draft["notes"]), ("2026.12.5", "Try me"))
+        self.assertTrue(draft["local"] and draft["local"].endswith("companion-2026.12.5.update"), "its signed file is here")
+        self.desk.release_action({"kind": "pi", "id": draft["id"], "action": "publish"})
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["kinds"]["pi"]["offered"]["version"], "2026.12.5")
+        self.assertEqual(state["kinds"]["pi"]["drafts"], [])
+        with self.assertRaisesRegex(self.module.DeskError, "only a draft"):
+            self.desk.release_action({"kind": "pi", "id": draft["id"], "action": "delete"})
+        # A second draft, deleted.
+        self.unsigned("2026.12.6")
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.6"})
+        self.desk.builds(fresh=True)
+        build = self.desk.builds(fresh=True)[0]
+        self.wait(self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.6-unsigned", "draft": True}))
+        draft = self.desk.state(fresh=True)["kinds"]["pi"]["drafts"][0]
+        self.desk.release_action({"kind": "pi", "id": draft["id"], "action": "delete"})
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["kinds"]["pi"]["drafts"], [])
+        self.assertEqual(state["kinds"]["pi"]["offered"]["version"], "2026.12.5")
+
+    def test_a_whole_system_update_is_built_with_a_card_image(self):
+        self.desk.start_system({"kind": "tvbox", "version": "2026.12.5"})
+        call = self.github.calls("api", "-X", "POST")[-1]
+        self.assertTrue(call[3].endswith("make-tvbox-image.yml/dispatches"))
+        for field in ("inputs[system_update]=true", "inputs[release]=draft", "inputs[board]=x96-max-plus"):
+            self.assertIn(field, call)
+        self.desk.builds(fresh=True)
+        build = self.desk.builds(fresh=True)[0]
+        self.assertEqual(build["updates"][0]["artifact"], "companion-tvbox-2026.12.5-system-unsigned")
+        self.assertTrue(build["updates"][0]["system"])
+
+    def test_a_file_chosen_on_the_page_is_signed_and_released(self):
+        path = self.unsigned("2026.12.5", "tvbox")
+        with open(path, "rb") as f:
+            data = f.read()
+        import io
+        received = self.desk.receive(os.path.basename(path), len(data), io.BytesIO(data))
+        view = self.wait(self.desk.start_publish({"upload": received["upload"]}))
+        self.assertEqual(view["state"], "done", view)
+        self.assertEqual([s["name"] for s in view["steps"]][0], "Check it, and sign it with your key")
+        self.assertEqual(self.github.calls("release", "create")[0][4], TV_REPO)
+        with self.assertRaisesRegex(self.module.DeskError, "update file"):
+            self.desk.receive("notes.txt", 10, io.BytesIO(b"0123456789"))
+        with self.assertRaisesRegex(self.module.DeskError, "whole"):
+            self.desk.receive("x.update", 10, io.BytesIO(b"short"))
+
+    def test_a_publishing_that_fails_says_why_and_releases_nothing(self):
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})
+        self.desk.builds(fresh=True)
+        build = self.desk.builds(fresh=True)[0]
+        wrong = self.unsigned("2026.12.5")
+        os.makedirs(os.path.join(self.dir.name, "other"))
+        other = Workshop(os.path.join(self.dir.name, "other"))  # an update carrying someone else's key
+        stranger = other.tool.build("2026.12.5", other.stage, None, os.path.join(self.dir.name, "stranger"), any_arch=True,
+                                    public_key=other.public, unsigned=True)
+        state = self.github.load()
+        state["files"]["companion-2026.12.5-unsigned"] = stranger
+        self.github.save(state)
+        view = self.wait(self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.5-unsigned"}))
+        self.assertEqual(view["state"], "failed")
+        self.assertIn("different public key", view["error"])
+        self.assertEqual([s["state"] for s in view["steps"]], ["done", "failed", "waiting"])
+        self.assertEqual(self.github.calls("release", "create"), [])
+        self.assertTrue(os.path.isfile(wrong))
+
+    def test_without_github_the_page_says_what_to_do(self):
+        self.github.change(login="")
+        state = self.desk.state(fresh=True)
+        self.assertEqual(state["checks"]["login"], "")
+        self.assertEqual(state["builds"], [])
+        with unittest.mock.patch.dict(os.environ, {"COMPANION_GH": "/nonexistent/gh"}):
+            self.assertIn("brew install gh", self.desk.state(fresh=True)["checks"]["gh_problem"])
+        self.desk.key = os.path.join(self.dir.name, "missing.pem")
+        self.assertIn("no private key", self.desk.key_check()["problem"])
+
+
+class ServerTest(unittest.TestCase):
+    """The desk's web server answers only its own page, with the key, at its own address."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.shop = Workshop(self.dir.name)
+        self.github = FakeGitHub(self.dir.name)
+        self.env = unittest.mock.patch.dict(os.environ, self.github.env)
+        self.env.start()
+        module = load_desk()
+        self.desk = module.Desk(self.shop.private, os.path.join(self.dir.name, "published"), PROJECT,
+                                public_key=self.shop.public)
+        self.desk.project_copy = lambda fresh=False: {"git": False}
+        self.server = module.make_server(self.desk, port=0, key="the-key")
+        self.port = self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.desk.close()
+        self.env.stop()
+        self.dir.cleanup()
+
+    def ask(self, method, path, body=None, key="the-key", host=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        headers = {"Host": host or "127.0.0.1:%d" % self.port}
+        if key:
+            headers["X-Desk-Key"] = key
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        payload = response.read()
+        connection.close()
+        return response.status, payload
+
+    def test_the_page_and_its_parts_are_served(self):
+        for path, needle in (("/", b"Release desk"), ("/app.js", b"X-Desk-Key"), ("/style.css", b"--accent")):
+            status, payload = self.ask("GET", path, key=None)
+            self.assertEqual(status, 200, path)
+            self.assertIn(needle, payload)
+
+    def test_nothing_is_done_without_the_key_or_at_another_address(self):
+        self.assertEqual(self.ask("GET", "/api/state", key=None)[0], 403)
+        self.assertEqual(self.ask("GET", "/api/state", key="guess")[0], 403)
+        self.assertEqual(self.ask("POST", "/api/update", {"kinds": ["pi"], "version": "2026.12.5"}, key="guess")[0], 403)
+        self.assertEqual(self.ask("GET", "/api/state", host="evil.example:%d" % self.port)[0], 403,
+                         "a web page pointing a name of its own at the desk gets nothing")
+        self.assertEqual(self.ask("GET", "/", key=None, host="evil.example")[0], 403)
+        self.assertEqual(self.github.calls("api", "-X", "POST"), [])
+
+    def test_with_the_key_it_answers(self):
+        status, payload = self.ask("GET", "/api/state?fresh=1")
+        self.assertEqual(status, 200)
+        state = json.loads(payload)
+        self.assertEqual(state["checks"]["login"], "the-maker")
+        status, payload = self.ask("POST", "/api/update", {"kinds": ["pi"], "version": "nope"})
+        self.assertEqual(status, 400)
+        self.assertIn("numbers with dots", json.loads(payload)["error"])
+        status, payload = self.ask("POST", "/api/update", {"kinds": ["pi"], "version": "2026.12.5"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(json.loads(payload)["started"], ["pi"])
+        status, _ = self.ask("POST", "/api/reveal", {"path": "/etc/passwd"})
+        self.assertEqual(status, 400, "only signed updates are shown")
+
+
+if __name__ == "__main__":
+    unittest.main()

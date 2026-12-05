@@ -648,8 +648,9 @@ def sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=
     return _sign(unsigned_path, key, out, public_key, notes)["path"]
 
 
-def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=None, advice=True):
-    """sign(), saying what was signed: {"path", "latest", "version", "notes", "system", "label", "repository"}."""
+def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes=None, advice=True, say=print):
+    """sign(), saying what was signed: {"path", "latest", "version", "notes", "system", "label", "repository",
+    "kind"} ("pi" or "tvbox"). What it tells you goes to `say` (one line at a time)."""
     seed = read_key(key)
     public = ed25519.public_key(seed)
     try:
@@ -685,7 +686,7 @@ def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes
         kernels, problems = [], []
         try:
             if system:
-                print("Reading the whole system to check it (a minute or two)...")
+                say("Reading the whole system to check it (a minute or two)...")
                 carried_key, carried, files, kernels, problems = _carried_by_system(archive.extractfile(names[member]))
             else:
                 carried_key, carried, files = _carried_by_payload(archive.extractfile(names[member]))
@@ -713,34 +714,35 @@ def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes
             raise ReleaseError("the update is for %s, but devices that installed it would then look for %s updates: it "
                                "was not signed." % (kind["label"], KINDS[PRODUCT_KIND.get(carried_product, "pi")]["label"]))
         if os.path.isfile(public_key) and read_public(public_key) != public:
-            print("Note: this copy of the project has a different public key; the update itself carries yours.")
+            say("Note: this copy of the project has a different public key; the update itself carries yours.")
         version = str(manifest.get("version", ""))
         size = names[member].size
-        print("For:      %s%s" % (kind["label"], " (a whole-system update)" if system else ""))
-        print("Version:  %s" % version)
-        print("Notes:    %s" % (manifest.get("notes") or "(none)"))
+        say("For:      %s%s" % (kind["label"], " (a whole-system update)" if system else ""))
+        say("Version:  %s" % version)
+        say("Notes:    %s" % (manifest.get("notes") or "(none)"))
         built = (" from commit " + manifest["commit"][:12]) if manifest.get("commit") else ""
-        print("Built:    %s%s" % (manifest.get("created", "?"), built))
-        print("Contents: %d files, %.1f MB" % (files, size / 1e6))
+        say("Built:    %s%s" % (manifest.get("created", "?"), built))
+        say("Contents: %d files, %.1f MB" % (files, size / 1e6))
         if system:
-            print("Kernels:  %s (a device keeps the kernel it starts with)" % (", ".join(kernels) or "none"))
+            say("Kernels:  %s (a device keeps the kernel it starts with)" % (", ".join(kernels) or "none"))
         if manifest.get("os_packages"):
-            print("Packages: %d operating-system packages" % len(manifest["os_packages"]))
+            say("Packages: %d operating-system packages" % len(manifest["os_packages"]))
         if manifest.get("steps"):
-            print("Steps:    %s" % ", ".join(manifest["steps"]))
-        print("Devices will next look for updates at: %s" % carried_address)
+            say("Steps:    %s" % ", ".join(manifest["steps"]))
+        say("Devices will next look for updates at: %s" % carried_address)
         out = out or os.path.dirname(os.path.abspath(unsigned_path))
         os.makedirs(out, exist_ok=True)
         path = os.path.join(out, "%s-%s%s.update" % (kind["name"], version, "-system" if system else ""))
         _write_update(path, manifest_bytes, member, (archive.extractfile(names[member]), size),
                       ed25519.sign(seed, manifest_bytes))
     _latest(path, version, str(manifest.get("notes") or ""), kind="system" if system else None)
-    print("Signed: %s and latest.json in %s" % (os.path.basename(path), out))
+    say("Signed: %s and latest.json in %s" % (os.path.basename(path), out))
     if advice:
-        print("Publish both as a new release of %s (docs/32-updates.md), or let `release.py publish` do it next time."
+        say("Publish both as a new release of %s (docs/32-updates.md), or let `release.py publish` do it next time."
               % _repository(carried_address))
     return {"path": path, "latest": os.path.join(out, "latest.json"), "version": version,
             "notes": str(manifest.get("notes") or ""), "system": system, "label": kind["label"],
+            "kind": PRODUCT_KIND[manifest["product"]],
             "repository": _repository(carried_address) if _is_github(carried_address) else ""}
 
 
@@ -799,7 +801,7 @@ def _run_of(source):
     raise ReleaseError("%s is neither an update file nor a workflow run's link" % source)
 
 
-def _download_unsigned(repository, run, folder, artifact=None):
+def _download_unsigned(repository, run, folder, artifact=None, say=print):
     """The unsigned update a workflow run made, downloaded into `folder`. Returns its path."""
     if not artifact:
         names = _gh_run(["api", "repos/%s/actions/runs/%s/artifacts" % (repository, run), "--jq",
@@ -811,12 +813,46 @@ def _download_unsigned(repository, run, folder, artifact=None):
         if len(found) > 1:
             raise ReleaseError("run %s has several updates (%s): choose one with --artifact" % (run, ", ".join(found)))
         artifact = found[0]
-    print("Downloading %s from run %s..." % (artifact, run))
-    _gh_run(["run", "download", run, "--repo", repository, "--name", artifact, "--dir", folder])
+    say("Downloading %s from run %s..." % (artifact, run))
+    _gh_run(["run", "download", str(run), "--repo", repository, "--name", artifact, "--dir", folder])
     updates = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".unsigned.update")]
     if len(updates) != 1:
         raise ReleaseError("the artifact %s does not hold one unsigned update" % artifact)
     return updates[0]
+
+
+def prepare_release(source, key=DEFAULT_KEY, notes=None, out=None, artifact=None, public_key=PUBLIC_KEY, work=None,
+                    say=print):
+    """The first half of publishing: the update a workflow run built downloaded into `work` (or an unsigned
+    update file taken as it is), checked, and signed with your key; its two files kept in OUT (default
+    dist/published)/<update repository>-v<version>. Returns _sign's description with "tag", "folder" and
+    "files" (the signed update, then latest.json) added."""
+    unsigned = source if os.path.isfile(source) else _download_unsigned(*_run_of(source), work, artifact, say=say)
+    signed_folder = out or os.path.join(REPO, "dist", "published")
+    info = _sign(unsigned, key, out=os.path.join(signed_folder, "pending"), public_key=public_key, notes=notes,
+                 advice=False, say=say)
+    if not info["repository"]:
+        raise ReleaseError("the update's address is not a GitHub release: publish the two files there yourself")
+    tag = "v" + info["version"]
+    final = os.path.join(signed_folder, "%s-%s" % (info["repository"].replace("/", "-"), tag))
+    if os.path.isdir(final):
+        shutil.rmtree(final)
+    os.replace(os.path.join(signed_folder, "pending"), final)
+    info["files"] = [os.path.join(final, os.path.basename(info["path"])), os.path.join(final, "latest.json")]
+    info.update(tag=tag, folder=final, path=info["files"][0], latest=info["files"][1])
+    return info
+
+
+def create_release(info, draft=False):
+    """The second half: a release of the update repository its kind of device looks in, holding the two signed
+    files: the latest release, which devices find, or a draft, which they do not see. Returns its address."""
+    title = "%s%s" % (info["version"], " (whole system)" if info["system"] else "")
+    body = (info["notes"] or "Fixes and improvements.") + "\n\nFor %s. Signed with the maker's key; devices check " \
+        "the signature themselves." % info["label"]
+    out = _gh_run(["release", "create", info["tag"], "--repo", info["repository"], "--title", title, "--notes", body] +
+                  (["--draft"] if draft else ["--latest"]) + info["files"])
+    found = re.search(r"https://github\.com/\S+", out or "")
+    return found.group(0) if found else "https://github.com/%s/releases/tag/%s" % (info["repository"], info["tag"])
 
 
 def publish(source, key=DEFAULT_KEY, notes=None, draft=False, yes=False, out=None, artifact=None,
@@ -827,18 +863,8 @@ def publish(source, key=DEFAULT_KEY, notes=None, draft=False, yes=False, out=Non
     _gh_run(["auth", "status"])
     folder = tempfile.mkdtemp(prefix="companion-publish-")
     try:
-        unsigned = source if os.path.isfile(source) else _download_unsigned(*_run_of(source), folder, artifact)
-        signed_folder = out or os.path.join(REPO, "dist", "published")
-        info = _sign(unsigned, key, out=os.path.join(signed_folder, "pending"), public_key=public_key, notes=notes,
-                     advice=False)
-        if not info["repository"]:
-            raise ReleaseError("the update's address is not a GitHub release: publish the two files there yourself")
-        tag = "v" + info["version"]
-        final = os.path.join(signed_folder, "%s-%s" % (info["repository"].replace("/", "-"), tag))
-        if os.path.isdir(final):
-            shutil.rmtree(final)
-        os.replace(os.path.join(signed_folder, "pending"), final)
-        files = [os.path.join(final, os.path.basename(info["path"])), os.path.join(final, "latest.json")]
+        info = prepare_release(source, key, notes, out, artifact, public_key, work=folder)
+        tag = info["tag"]
         what = "a whole-system update" if info["system"] else "an update"
         print()
         if draft:
@@ -850,18 +876,13 @@ def publish(source, key=DEFAULT_KEY, notes=None, draft=False, yes=False, out=Non
                 reply = answer if answer is not None else (input("Publish it now? [y/N] ") if sys.stdin.isatty() else "")
                 if reply.strip().lower() not in ("y", "yes"):
                     print("Not published. The signed files are in %s; run this again with --draft to try it first, or "
-                          "--yes to publish." % final)
+                          "--yes to publish." % info["folder"])
                     return None
-        title = "%s%s" % (info["version"], " (whole system)" if info["system"] else "")
-        body = (info["notes"] or "Fixes and improvements.") + "\n\nFor %s. Signed with the maker's key; devices check " \
-            "the signature themselves." % info["label"]
-        _gh_run(["release", "create", tag, "--repo", info["repository"], "--title", title, "--notes", body] +
-                (["--draft"] if draft else ["--latest"]) + files)
-        print("Released %s in https://github.com/%s/releases/tag/%s" % (tag, info["repository"], tag))
+        print("Released %s: %s" % (tag, create_release(info, draft)))
         if draft:
             print("To try it: download %s from the draft (or use %s) and choose it on your own device's settings page "
                   "(Device -> Software). To publish it after: gh release edit %s --repo %s --draft=false --latest" % (
-                      os.path.basename(info["path"]), files[0], tag, info["repository"]))
+                      os.path.basename(info["path"]), info["path"], tag, info["repository"]))
         return tag
     finally:
         shutil.rmtree(folder, ignore_errors=True)

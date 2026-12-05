@@ -9,6 +9,7 @@
 # see until you publish it. These are test images: not for sale until tvbox/README.md's "Before selling" is
 # done (power-cut protection, and the source code of the box's operating system, kernel and boot loader).
 name: Make a TV box image
+run-name: "Card image ${{ inputs.version }} for TV boxes (${{ inputs.board }}${{ inputs.screen != 'tv' && format(', {0}', inputs.screen) || '' }})${{ inputs.touch && ', touch edition' || '' }}${{ inputs.installer && ', installer card' || '' }}${{ inputs.system_update && ', with a whole-system update' || '' }}"
 
 on:
   workflow_dispatch:

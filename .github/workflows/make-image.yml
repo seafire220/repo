@@ -17,6 +17,7 @@
 # It runs on a 64-bit ARM machine, so the image is built natively, as on a Pi, without emulation. The image
 # carries the update key and address from this repository; nothing secret goes into it.
 name: Make a device image
+run-name: "Card image ${{ inputs.version }} for Raspberry Pi devices${{ inputs.touch && ', touch edition' || '' }}${{ inputs.system_update && ', with a whole-system update' || '' }}"
 
 on:
   workflow_dispatch:

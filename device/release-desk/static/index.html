@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release desk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b5bdb'/%3E%3Cpath d='M16 7v13m0 0-5-5m5 5 5-5M9 24h14' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Release desk</h1>
+    <p class="lede">Make an update, wait for GitHub to build it, then publish it. Devices look twice a day and install
+      updates at night. Everything is signed here, with your key.</p>
+  </div>
+  <div class="head-actions">
+    <button class="quiet" id="refresh" type="button"><span class="spinner" aria-hidden="true"></span>Refresh</button>
+    <button class="quiet" id="quit" type="button">Close the desk</button>
+  </div>
+</header>
+
+<main id="main">
+  <div class="notice bad" id="no-key" hidden>
+    <strong>Open the desk from its launcher.</strong>
+    The address the launcher opens holds a key that only your browser knows; this tab does not have it. Close this
+    tab, then double-click <code>start-mac.command</code> (or <code>start.bat</code>, <code>start.sh</code>) in
+    <code>device/release-desk</code>, or copy the whole address the desk's window shows.
+  </div>
+  <div id="notices"></div>
+
+  <section aria-labelledby="now-title">
+    <h2 id="now-title">On the devices now</h2>
+    <div class="kinds" id="kinds">
+      <div class="card device skeleton">Looking at GitHub…</div>
+      <div class="card device skeleton">Looking at GitHub…</div>
+    </div>
+  </section>
+
+  <section class="card" id="make" aria-labelledby="make-title">
+    <h2 id="make-title">Make an update</h2>
+    <p class="muted">GitHub builds it from the project as it is now and runs every test first (about 15 minutes).
+      Nothing reaches a device until you publish it.</p>
+    <form id="update-form" novalidate>
+      <fieldset>
+        <legend>For</legend>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="kind" value="pi" checked> Raspberry Pi devices</label>
+          <label class="check"><input type="checkbox" name="kind" value="tvbox" checked> TV boxes</label>
+        </div>
+      </fieldset>
+      <div class="form-grid">
+        <label>Version
+          <input name="version" id="update-version" inputmode="decimal" autocomplete="off" required
+                 pattern="\d+(\.\d+)*" placeholder="2026.12.5">
+          <span class="hint">Newer than what the devices have. Today's date works well.</span>
+        </label>
+        <label>What changed <span class="hint">(buyers read this on their settings page)</span>
+          <textarea name="notes" rows="2" maxlength="1500" placeholder="Fixes and improvements."></textarea>
+        </label>
+      </div>
+      <details id="os">
+        <summary>Operating-system packages <span class="hint">(rarely needed)</span></summary>
+        <p class="muted small">For fixes to the operating system itself, such as security fixes. Devices keep a copy
+          of their whole system first, and go back to it if the change does not start.</p>
+        <label class="check"><input type="radio" name="os" value="" checked> None</label>
+        <label class="check"><input type="radio" name="os" value="upgrade"> Every pending fix</label>
+        <label class="check"><input type="radio" name="os" value="names"> These packages:</label>
+        <input name="packages" id="os-names" placeholder="libfoo1 bar" autocomplete="off" disabled>
+        <div id="os-images"></div>
+      </details>
+      <div class="row">
+        <button type="submit" id="update-go">Build the update</button>
+      </div>
+      <p class="message" id="update-message" role="status"></p>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="builds-title">
+    <div class="row">
+      <h2 id="builds-title">Builds</h2>
+    </div>
+    <ul class="builds" id="builds"><li class="empty">Looking at GitHub…</li></ul>
+  </section>
+
+  <details class="card section" id="system-card">
+    <summary><h2>Whole-system update</h2><span class="hint">for a problem nothing else can reach</span></summary>
+    <p>Replaces each device's whole system with the one from a new card image, keeping everything that is the
+      device's own: its characters, memories, keys, settings and Wi-Fi. It takes devices several minutes and a few
+      restarts, and they go back to their old system by themselves if the new one does not start. Use it rarely.</p>
+    <form id="system-form" novalidate>
+      <fieldset>
+        <legend>For</legend>
+        <div class="row">
+          <label class="check"><input type="radio" name="kind" value="pi" checked> Raspberry Pi devices</label>
+          <label class="check"><input type="radio" name="kind" value="tvbox"> TV boxes</label>
+        </div>
+      </fieldset>
+      <div class="form-grid">
+        <label>Version
+          <input name="version" id="system-version" inputmode="decimal" autocomplete="off" required
+                 pattern="\d+(\.\d+)*" placeholder="2026.12.5">
+        </label>
+        <p class="muted small">GitHub makes a card image of the project as it is now (it goes on a draft release),
+          and the whole-system update from it (about 25 minutes). It then appears under Builds, to publish like any
+          other.</p>
+      </div>
+      <button type="submit">Build the whole-system update</button>
+      <p class="message" id="system-message" role="status"></p>
+    </form>
+  </details>
+
+  <details class="card section" id="hand-card">
+    <summary><h2>By hand</h2><span class="hint">an update file you already have</span></summary>
+    <p>Choose an unsigned update (a file ending in <code>.unsigned.update</code>, for example from a build's
+      <em>Artifacts</em> on GitHub). It is checked, signed with your key and released exactly as a build's would be.</p>
+    <label class="row"><input type="file" id="hand-file" accept=".update"></label>
+    <progress id="hand-progress" max="1" value="0" hidden></progress>
+    <p class="message" id="hand-message" role="status"></p>
+    <p class="muted small">Without the desk, the same is done in Terminal: <code>python3 device/release.py publish
+      &lt;a build's link&gt;</code> (docs/32-updates.md).</p>
+  </details>
+</main>
+
+<footer id="foot"></footer>
+
+<dialog id="publish-dialog" aria-labelledby="pd-title">
+  <div class="inner">
+    <h2 id="pd-title">Publish</h2>
+    <p class="muted" id="pd-what"></p>
+    <div id="pd-ask">
+      <label>What changed <span class="hint">(leave empty to keep the notes it was built with)</span>
+        <textarea id="pd-notes" rows="3" maxlength="1500"></textarea>
+      </label>
+      <p class="explain" id="pd-explain"></p>
+      <div class="buttons">
+        <button type="button" id="pd-live">Publish to the devices</button>
+        <button type="button" class="secondary" id="pd-draft">Make a draft to try first</button>
+        <button type="button" class="link" id="pd-cancel">Cancel</button>
+      </div>
+    </div>
+    <div id="pd-follow" hidden>
+      <ol class="steps" id="pd-steps"></ol>
+      <div id="pd-result"></div>
+      <details id="pd-said-box"><summary>What the release tool said</summary><pre class="said" id="pd-said"></pre></details>
+      <div class="buttons"><button type="button" class="quiet" id="pd-close">Close</button></div>
+    </div>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

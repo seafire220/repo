@@ -9,6 +9,7 @@
 # your own computer (python3 device/release.py sign ..., with the same key as the Pi's updates), and publish
 # the two files it makes as a release of seafire220/update-repo-tv. The private key never comes here.
 name: Make a TV box update
+run-name: "Update ${{ inputs.version }} for TV boxes${{ inputs.os_packages != '' && ', with operating-system packages' || '' }}"
 
 on:
   workflow_dispatch:

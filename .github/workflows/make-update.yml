@@ -6,6 +6,7 @@
 # your own computer (python3 device/release.py sign ...), and publish the two files it makes as a release
 # of the update repository. The private key never comes here.
 name: Make an update
+run-name: "Update ${{ inputs.version }} for Raspberry Pi devices${{ inputs.os_packages != '' && ', with operating-system packages' || '' }}"
 
 on:
   workflow_dispatch:
