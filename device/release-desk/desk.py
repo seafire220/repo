@@ -281,6 +281,12 @@ class Desk:
                 return None
             raise
 
+    def offered_version(self, kind, fresh=False):
+        """The version a kind of device is offered now (None before the first release)."""
+        repository = self.repositories().get(kind)
+        tag = self.offered(repository, fresh)
+        return next((r["version"] for r in self.releases(repository, fresh) if r["tag"] == tag), None) if tag else None
+
     def images(self, fresh=False):
         """The card images the project has released, per kind of device (newest first)."""
         out = {kind: [] for kind in IMAGE_TAGS}
@@ -395,9 +401,12 @@ class Desk:
         answer["suggested"] = suggest_version(taken)
         published = {(item["version"], kind, item["system"]): ("draft" if item["draft"] else "released")
                      for kind, entry in answer["kinds"].items() for item in entry["drafts"] + entry["history"]}
+        offered = {kind: (entry["offered"] or {}).get("version") for kind, entry in answer["kinds"].items()}
         for build in answer["builds"]:
             for update in build["updates"]:
                 update["published"] = published.get((update["version"], update["kind"], update["system"]))
+                current = offered.get(update["kind"])
+                update["older"] = bool(current) and not newer(update["version"], current)
         return answer
 
     def signed_file(self, repository, tag):
@@ -417,8 +426,7 @@ class Desk:
         repositories = self.repositories()
         for kind in kinds:
             items = self.releases(repositories[kind], fresh=True)
-            tag = self.offered(repositories[kind], fresh=True)
-            current = next((i["version"] for i in items if i["tag"] == tag), None)
+            current = self.offered_version(kind)
             if current and not newer(version, current):
                 raise DeskError("%s already have %s: the version must be newer than that" % (LABELS[kind], current))
             if any(i["version"] == version for i in items):
@@ -493,6 +501,10 @@ class Desk:
             if not run_id.isdigit() or not found:
                 raise DeskError("choose an update from a finished build")
             kind, version, system = ("tvbox" if found.group(1) else "pi"), found.group(2), bool(found.group(3))
+            current = None if draft else self.offered_version(kind, fresh=True)
+            if current and not newer(version, current):
+                raise DeskError("%s already have %s, so they would not take %s; releasing it would only hide the "
+                                "newer one from them" % (LABELS[kind], current, version))
             title = "%s %s for %s" % ("Whole-system update" if system else "Update", version, LABELS[kind])
             source = ("run", run_id, artifact)
             steps = ["Download it from GitHub"]
@@ -524,6 +536,11 @@ class Desk:
                 index = 1
             job.begin(index)
             info = release.prepare_release(path, self.key, notes, self.out, public_key=self.public_key, say=job.say)
+            current = None if draft else self.offered_version(info["kind"], fresh=True)
+            if current and not newer(info["version"], current):
+                raise DeskError("%s already have %s, so they would not take %s; releasing it would only hide the "
+                                "newer one from them. Nothing was released." % (LABELS[info["kind"]], current,
+                                                                                info["version"]))
             job.begin(index + 1)
             job.say("Putting it on %s%s..." % (info["repository"], " as a draft" if draft else ""))
             url = release.create_release(info, draft)
@@ -532,7 +549,7 @@ class Desk:
                                "url": url, "draft": draft, "system": info["system"], "kind": info["kind"],
                                "label": LABELS.get(info["kind"], info["label"]), "file": info["path"],
                                "notes": info["notes"]})
-        except release.ReleaseError as error:
+        except (release.ReleaseError, DeskError) as error:
             job.finish(error=str(error))
         except Exception as error:  # what went wrong goes to the page rather than nowhere
             job.finish(error="%s: %s" % (type(error).__name__, error))
@@ -564,8 +581,7 @@ class Desk:
         if not item["draft"]:
             raise DeskError("only a draft can be published or deleted here; devices already see this release")
         if action == "publish":
-            tag = self.offered(repository, fresh=True)
-            current = next((r["version"] for r in self.releases(repository) if r["tag"] == tag), None)
+            current = self.offered_version(kind, fresh=True)
             if current and not newer(item["version"], current):
                 raise DeskError("%s already have %s, so they would not take %s" % (LABELS[kind], current,
                                                                                   item["version"]))

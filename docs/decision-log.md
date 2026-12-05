@@ -1260,3 +1260,30 @@ rejected. Settled entries are not reopened without new evidence.
   installing packages straight into the running read-only system without a copy (a broken package would have
   no way back); devices fetching packages from the internet themselves (every device should get exactly what was
   tested, signed).
+
+## D-081 — The release desk: a page on the owner's own computer, not a website
+
+- Date: 2026-12-05
+- Decision: the owner asked for a polished way to make and publish updates ("a programme, website, or even a
+  local host that I can simply launch and select everything in"), keeping the Terminal way as a backup. The
+  release desk (`device/release-desk/`, `32-updates.md` "The release desk") is a small server on the owner's own
+  computer, opened by double-clicking `start-mac.command` (`start.bat`, `start.sh`), showing a page in the browser:
+  what each kind of device is offered and the drafts waiting, a form to build an update (or a whole-system one),
+  the GitHub builds step by step, and publishing (to the devices, or as a draft first) with each step shown. It
+  drives the same release tool (`release.py`'s `prepare_release` and `create_release`) and GitHub's `gh`, so the
+  Terminal way and the desk always do the same thing.
+- Why on the owner's computer: signing needs the private key, and the key must never leave it. A website (GitHub
+  Pages, or any host) would need the key, or a GitHub token kept in the browser, to publish; whoever got that
+  could update every device sold. Locally, the page has the same polish with nothing new to protect: it listens on
+  127.0.0.1 only, answers only requests addressed to that address (so a web page cannot point a name of its own
+  at it), and every request carries a key that only the address it opened holds. Python's own library only, so
+  the laptop needs nothing beyond what publishing needed already (Python 3 and `gh`).
+- Guards that matter more with buttons than in Terminal: it builds only versions newer than what the devices are
+  offered and not used before; it never releases an update older than what devices have (that would make it
+  GitHub's latest release and hide the newer one from them); it publishes or deletes only drafts, never a
+  release devices already see; it tells the owner when `gh` is missing or signed out, when the key is not the
+  project's, and when the laptop's copy of the project is behind (and brings it up to date when it has no changes
+  of its own). The build workflows now name their runs ("Update 2026.12.5 for TV boxes") for the desk and GitHub.
+- Rejected: a hosted website (above); a desktop app built with a toolkit (more to install and keep working on
+  three systems, for what a browser already does); signing on GitHub with the key as a secret (the key must never
+  be on GitHub).

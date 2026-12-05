@@ -328,6 +328,36 @@ class DeskTest(unittest.TestCase):
         self.assertEqual(state["kinds"]["pi"]["drafts"], [])
         self.assertEqual(state["kinds"]["pi"]["offered"]["version"], "2026.12.5")
 
+    def test_an_update_older_than_what_devices_have_is_never_released(self):
+        self.unsigned("2026.12.5")
+        self.desk.start_update({"kinds": ["pi"], "version": "2026.12.5"})
+        self.desk.builds(fresh=True)
+        build = self.desk.builds(fresh=True)[0]
+        self.wait(self.desk.start_publish({"run": build["id"], "artifact": "companion-2026.12.5-unsigned"}))
+        # A build from before (a whole-system update made with an older card image): marked, and refused.
+        state = self.github.load()
+        state["runs"].append({"id": 77, "path": ".github/workflows/make-image.yml", "name": "Make a device image",
+                              "display_title": "Card image 2026.11.29.3 for Raspberry Pi devices", "status": "completed",
+                              "conclusion": "success", "created_at": "2026-11-29T23:00:00Z",
+                              "updated_at": "2026-11-29T23:40:00Z", "html_url": "https://github.com/x/actions/runs/77"})
+        state["artifacts"]["77"] = [{"name": "companion-2026.11.29.3-system-unsigned", "size_in_bytes": 1, "expired": False}]
+        self.github.save(state)
+        old = next(b for b in self.desk.state(fresh=True)["builds"] if b["id"] == 77)
+        self.assertTrue(old["updates"][0]["older"])
+        with self.assertRaisesRegex(self.module.DeskError, "already have 2026.12.5"):
+            self.desk.start_publish({"run": 77, "artifact": "companion-2026.11.29.3-system-unsigned"})
+        # A file chosen by hand says its version only once it is signed: refused then, with nothing released.
+        import io
+        path = self.unsigned("2026.12.4")
+        with open(path, "rb") as f:
+            data = f.read()
+        upload = self.desk.receive(os.path.basename(path), len(data), io.BytesIO(data))["upload"]
+        view = self.wait(self.desk.start_publish({"upload": upload}))
+        self.assertEqual(view["state"], "failed")
+        self.assertIn("already have 2026.12.5", view["error"])
+        self.assertEqual(len(self.github.calls("release", "create")), 1, "only the first, newer, update was released")
+        self.assertEqual(self.desk.state(fresh=True)["kinds"]["pi"]["offered"]["version"], "2026.12.5")
+
     def test_a_whole_system_update_is_built_with_a_card_image(self):
         self.desk.start_system({"kind": "tvbox", "version": "2026.12.5"})
         call = self.github.calls("api", "-X", "POST")[-1]

@@ -333,6 +333,7 @@ function renderBuilds() {
       let action;
       if (update.published === "released") action = el("span", { class: "chip ok", text: "Released" });
       else if (update.published === "draft") action = el("span", { class: "chip draft", text: "Draft made" });
+      else if (update.older) action = el("span", { class: "chip plain", text: "Older than what devices have" });
       else action = el("button", { class: "small", type: "button", onclick: () => openPublish({ run: build.id, artifact: update.artifact,
         kind: update.kind, version: update.version, system: update.system, size: update.size, what }) }, "Publish…");
       return el("div", { class: "update-row" },
@@ -505,6 +506,9 @@ async function follow(id, first) {
 
 function renderJob(job) {
   $("#pd-title").textContent = job.title;
+  const took = job.seconds < 60 ? `${job.seconds} s` : `${Math.floor(job.seconds / 60)} min ${job.seconds % 60} s`;
+  $("#pd-what").textContent = job.state === "running" ? `Working on it: ${took} so far. You can close this; it carries on.`
+    : job.state === "done" ? `Finished in ${took}.` : `Stopped after ${took}.`;
   const marks = { waiting: "○", running: "", done: "✓", failed: "✕" };
   $("#pd-steps").replaceChildren(...job.steps.map((step) => el("li", { class: step.state },
     el("span", { class: "mark" }, step.state === "running" ? el("span", { class: "spinner", "aria-hidden": "true" }) : marks[step.state]),

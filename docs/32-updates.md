@@ -121,6 +121,30 @@ repository, pushed     (or Make a TV box update)        publish <the run's link>
 to main                → unsigned update, ~15 min       downloads, checks, signs, releases   from their settings page)
 ```
 
+### The release desk (the easy way)
+
+Steps 2 and 3 from one page in your browser. In Finder, open the project folder, then `device/release-desk`,
+and double-click **`start-mac.command`** (on Windows `start.bat`, on Linux `start.sh`). A small window shows
+what it is doing (leave it open), and the desk opens in your browser:
+
+- **On the devices now:** what each kind of device is offered, and the drafts waiting, each with **Publish to
+  the devices** and **Delete**.
+- **Make an update:** tick the devices it is for, check the version (it suggests today's date, or the next one
+  free), say what changed, and **Build the update**. Operating-system packages are an option inside, with the
+  card image the devices were made from chosen for you.
+- **Builds:** each GitHub build, step by step. When one is built, **Publish…** asks for nothing more than
+  **Publish to the devices** or **Make a draft to try first**, then shows it being downloaded, checked, signed
+  and released. **Show the file** finds the signed update, to choose on your own device's settings page.
+- **Whole-system update** and **By hand** (an update file you already have), folded away until needed.
+
+It signs on your computer with your key, which never leaves it, and answers only the browser it opened. It
+says if `gh` is missing or not signed in, if the key is not the project's, and if this copy of the project is
+behind GitHub (**Get the latest** brings it up to date). It refuses a version devices would not take, and never
+releases one older than what they have. Close it with **Close the desk** (or by closing its window). Needs
+Python 3 and `gh` (on a Mac: `brew install gh`, then `gh auth login`), as the Terminal way does.
+
+### In Terminal (the same, by hand)
+
 1. **The change.** The fix or improvement goes into this repository and is pushed to `main` (when Claude
    works on it, Claude does this and runs the tests).
 2. **Build it.** On GitHub: **Actions → Make an update** (Raspberry Pi devices) or **Make a TV box update**
@@ -251,7 +275,9 @@ device's start-up system (as a kernel update would) the first time it is needed,
 update. A device whose software is older than that refuses a whole-system update; install the latest ordinary
 update first.
 
-**Releasing one** goes as any other update, from a different workflow:
+**Releasing one** goes as any other update, from a different workflow. In the release desk: open **Whole-system
+update**, choose the devices and **Build the whole-system update**; when it is built, **Publish…** under Builds.
+In Terminal:
 
 1. **Build it.** **Actions → Make a device image** (or **Make a TV box image**) → **Run workflow**, with a
    version newer than any update you have published, and *system_update* ticked. Build it from an ordinary
