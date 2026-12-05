@@ -420,7 +420,8 @@ Raspberry Pi device's:
   made from the same code.
 
 **Where a change goes.** It is one project, built twice; the two update repositories exist so each kind of
-device only ever sees updates made for it, not because the software differs.
+device only ever sees updates made for it, not because the software differs. Step by step, for any file in
+`device/` or `tvbox/`: [ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md](../ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md).
 
 - **Almost everything is shared:** `core/` (conversation, voices, characters, memory, the settings page) and
   `stage/` (the screen program, one build for both). Change it once and both kinds get it with their next

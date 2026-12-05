@@ -15,6 +15,9 @@ records every step there is as done when it is built.
   - `COMPANION_BOOT`: where the boot partition is (`/boot/firmware` on a Pi, `/boot` on a TV box);
   - `COMPANION_RELEASE`: the new version's folder, with its files (`$COMPANION_RELEASE/system/...`);
   - `COMPANION_DATA`, `COMPANION_APP`, `COMPANION_ROOT` (`/`), `COMPANION_VERSION` (the version before).
+- **It runs before the new version's system files are put in place.** A step that needs one (to switch on a
+  new service, say) puts it in place itself from `$COMPANION_RELEASE/system/` (a box's own files:
+  `system/tvbox/`); an example is in `ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md`, "One-off steps".
 - Make it safe to run twice (it can be cut short by a power cut, and runs again): check before changing.
 - If it fails (exits other than 0), the update stops and the device puts its system back as it was before
   the update (a copy is kept first), then reports what the step said.

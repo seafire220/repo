@@ -15,6 +15,11 @@ rigged character. Standard is being built first.
 image built and checked on GitHub; not yet run on real hardware. What is
 done and what comes next: [docs/21-roadmap.md](docs/21-roadmap.md).
 
+> **Adding, moving or removing a file in `device/` or `tvbox/`** (a service, a helper program, a system
+> setting, or anything only for the Pi or only for the TV box)? Read
+> **[ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md](ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md)** first, so the updates carry it
+> to devices already sold.
+
 ## What's where
 
 | Folder | What it is | Where it ends up |

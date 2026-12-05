@@ -5,6 +5,10 @@ this folder holds what a TV box needs instead. The Raspberry Pi device (`device/
 the main device. Start with the checks in "Testing a box" below, and the hardware tests in
 `docs/15-hardware-test-plan.md` (T1 to T18).
 
+> **Adding, moving or removing a file here?** Read
+> **[ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md](../ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md)** first: a box's own files reach
+> boxes already sold only if the TV box updates list them.
+
 Two ways to use a box: **on a TV** (below), or as **the desk device**, the Pi build's parts around the box
 instead of a Pi: a 7" HDMI screen standing on its side, the ReSpeaker Lite, and the same buttons on a small USB
 button board. The desk device is designed in `docs/38-tv-box-desk-device.md` (parts, costs, wiring, power), with

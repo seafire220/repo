@@ -183,12 +183,31 @@ class SystemFilesTest(unittest.TestCase):
                          "Add each to device/release.py (SYSTEM_FILES for both kinds of device, TVBOX_FILES for TV "
                          "boxes only) and to where the updater puts it (device/updater/companion-update.py); or, if "
                          "it is set once when a card is made, or never goes on a device, to NOT_IN_UPDATES or "
-                         "NEVER_ON_A_DEVICE in this test, with the reason")
+                         "NEVER_ON_A_DEVICE in this test, with the reason. How, step by step: "
+                         "ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md")
         for path in list(self.NOT_IN_UPDATES) + [p for p in self.NEVER_ON_A_DEVICE if not p.endswith("/")]:
             self.assertIn(path, seen, "%s is gone: take it off this test's lists" % path)
             self.assertNotIn(path, carried, "%s is carried by updates after all: take it off this test's lists" % path)
         for path in folders:
             self.assertTrue(os.path.isdir(os.path.join(REPO, path)), "%s is gone: take it off this test's lists" % path)
+
+    def test_new_cards_get_every_file_the_updates_carry(self):
+        """The card installers put each file the updates carry on new cards too: the Pi's names each at least once
+        (the card's first version folder), the box's each twice (its place, and that folder)."""
+        spec = importlib.util.spec_from_file_location("release_tool_cards", os.path.join(REPO, "device", "release.py"))
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        with open(os.path.join(REPO, "device", "install.sh"), encoding="utf-8") as f:
+            pi = f.read()
+        with open(os.path.join(REPO, "tvbox", "install.sh"), encoding="utf-8") as f:
+            box = f.read()
+        missing = [source for source in list(release.SYSTEM_FILES.values()) + list(release.PROGRAMS)
+                   if pi.count('"$REPO/%s"' % source) < 1]
+        missing += [source for source in release.TVBOX_FILES.values()
+                    if box.count('"$HERE/%s"' % source.split("/", 1)[1]) < 2]
+        self.assertEqual(missing, [], "the card installers do not put these on new cards (device/install.sh: in the "
+                         "card's first version folder, and its place; tvbox/install.sh: in its place, and in "
+                         "\"$RELEASE/system/tvbox/\"). How, step by step: ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md")
 
 
 
