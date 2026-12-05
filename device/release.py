@@ -76,6 +76,8 @@ KINDS = {
               "name": "companion-tvbox", "label": "TV boxes"},
 }
 PRODUCT_KIND = {kind["product"]: name for name, kind in KINDS.items()}
+# ADDING, MOVING OR REMOVING A SYSTEM FILE? Follow ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md: these lists, the updater's
+# (device/updater/companion-update.py), and the card installers must agree. The build refuses otherwise.
 # A TV box's own files, carried by its updates as system/tvbox/<name> (the installer knows where each goes).
 TVBOX_FILES = {
     "tvbox.conf": "tvbox/config/companion-stage-tvbox.conf",
@@ -110,16 +112,80 @@ SYSTEM_FILES = {
     "initramfs-premount": "device/system-update/initramfs-premount",
 }
 UPDATER = os.path.join(REPO, "device", "updater", "companion-update.py")
+INSTRUCTIONS = "ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md"
+_updater_module = []
+
+
+def _updater():
+    """The device's updater (device/updater/companion-update.py), whose tables say where each system file goes and
+    whose rules say which lists of them a device trusts."""
+    if not _updater_module:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("companion_update_tables", UPDATER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _updater_module.append(module)
+    return _updater_module[0]
 
 
 def system_files_list(kind):
     """The list a version's system folder keeps (system/files.json): its system files, where each goes, and the
-    services switched on, from the device's updater, which says where each goes."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("companion_update_list", UPDATER)
-    updater = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(updater)
-    return {"format": 1, "files": updater.system_files_list(kind)}
+    services switched on, made from the device's updater, which says where each goes. Never edited by hand."""
+    return {"format": 1, "files": _updater().system_files_list(kind)}
+
+
+def check_system_files(kind):
+    """Before an update is built: the system files are set up as ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md says. Every
+    listed file is there; this tool's lists and the updater's agree; and the version's list is one devices trust.
+    ReleaseError, saying what to put right, otherwise."""
+    updater = _updater()
+    problems = []
+    missing = [source for source in list(SYSTEM_FILES.values()) + list(TVBOX_FILES.values()) + list(PROGRAMS)
+               if not os.path.isfile(os.path.join(REPO, source))]
+    if missing:
+        problems.append("listed here but not in the project: %s" % ", ".join(missing))
+    own = set(SYSTEM_FILES) - {"companion-update.py", "companion-system-update"}
+    places = set(updater.SYSTEM_FILES) | set(updater.STARTUP_FILES)
+    for name in sorted(own ^ places):
+        problems.append("%s is in %s's SYSTEM_FILES only" % (
+            name, "device/release.py" if name in own else "device/updater/companion-update.py"))
+    for name in sorted(set(TVBOX_FILES) ^ set(updater.TVBOX_FILES)):
+        problems.append("%s is in %s's TVBOX_FILES only" % (
+            name, "device/release.py" if name in TVBOX_FILES else "device/updater/companion-update.py"))
+    problem = system_files_problem(json.dumps(system_files_list(kind)).encode(), None)
+    if problem:
+        problems.append(problem)
+    if problems:
+        raise ReleaseError("the system files are not set up as %s says, so no update was built: %s" % (
+            INSTRUCTIONS, "; ".join(problems)))
+
+
+def system_files_problem(raw, carried):
+    """What is wrong, by the device updater's own rules, with an update's list of its system files (system/files.json,
+    as bytes), or "" (also with no list: an update made before lists existed). `carried`: the names of the files in
+    the update's system folder (None: not looked at)."""
+    if raw is None:
+        return ""
+    updater = _updater()
+    try:
+        listed = json.loads(raw)
+    except ValueError:
+        return "its list of system files does not read as JSON"
+    if not isinstance(listed, dict) or listed.get("format") != 1 or not isinstance(listed.get("files"), list):
+        return "its list of system files is not laid out as one"
+    bad = [str(e.get("path") if isinstance(e, dict) else e) for e in listed["files"] if not updater._good_entry(e)]
+    if bad:
+        return "system files going where devices put none, or with a mode they do not take (SYSTEM_PLACES in the " \
+               "updater): %s" % ", ".join(bad)
+    if carried is not None:
+        absent = [e["source"] for e in listed["files"] if e["source"] not in carried]
+        if absent:
+            return "system files listed but not carried: %s" % ", ".join(absent)
+    units = {updater._unit_of(e["path"]) for e in listed["files"]}
+    left_out = sorted(updater.KEPT_SERVICES - units)
+    if left_out:
+        return "the updater's own services left out of the list: %s" % ", ".join(left_out)
+    return ""
 
 
 # Programs every update carries as bin/<name>, beside the stage program.
@@ -401,6 +467,7 @@ def build(version, stage_binary, key=None, out="dist", notes="", min_version="",
     to sign with `sign`); for TV boxes (kind "tvbox"), companion-tvbox-<version>.... Returns the update's path."""
     if kind not in KINDS:
         raise ReleaseError("the kind of device is pi or tvbox, not %s" % kind)
+    check_system_files(kind)
     product, name = KINDS[kind]["product"], KINDS[kind]["name"]
     project = read_public(public_key)
     seed = None if unsigned else _signing_seed(key, project)
@@ -621,16 +688,21 @@ def build_system(image=None, tree=None, version=None, key=None, out="dist", note
 # ----- signing
 
 def _carried_by_payload(handle):
-    """What an ordinary update's payload carries for later updates: (key bytes, update.json, file count)."""
+    """What an ordinary update's payload carries for later updates: (key bytes, update.json, file count, its list of
+    system files as bytes (None without one), the names of the files in its system folder)."""
     with tarfile.open(fileobj=handle, mode="r|gz") as payload:
-        key, where, files = None, None, 0
+        key, where, files, listed, system = None, None, 0, None, set()
         for member in payload:
             files += 1
             if member.name == "share/update-key.pem":
                 key = payload.extractfile(member).read()
             elif member.name == "share/update.json":
                 where = json.loads(payload.extractfile(member).read())
-    return key, where, files
+            elif member.name == "system/files.json":
+                listed = payload.extractfile(member).read()
+            elif member.name.startswith("system/") and member.isfile():
+                system.add(member.name[len("system/"):])
+    return key, where, files, listed, system
 
 
 def _carried_by_system(handle):
@@ -703,12 +775,13 @@ def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes
         if digest.hexdigest() != manifest.get("system_sha256" if system else "payload_sha256"):
             raise ReleaseError("the update's contents do not match its description; it was not signed")
         kernels, problems = [], []
+        listed, in_system = None, None
         try:
             if system:
                 say("Reading the whole system to check it (a minute or two)...")
                 carried_key, carried, files, kernels, problems = _carried_by_system(archive.extractfile(names[member]))
             else:
-                carried_key, carried, files = _carried_by_payload(archive.extractfile(names[member]))
+                carried_key, carried, files, listed, in_system = _carried_by_payload(archive.extractfile(names[member]))
             if carried_key is None or not isinstance(carried, dict):
                 raise KeyError("share/update-key.pem")
             carried_address = carried.get("url", "")
@@ -732,6 +805,14 @@ def _sign(unsigned_path, key=DEFAULT_KEY, out=None, public_key=PUBLIC_KEY, notes
         if carried_product != manifest["product"]:
             raise ReleaseError("the update is for %s, but devices that installed it would then look for %s updates: it "
                                "was not signed." % (kind["label"], KINDS[PRODUCT_KIND.get(carried_product, "pi")]["label"]))
+        if not system:
+            wrong = system_files_problem(listed, in_system)
+            if wrong:
+                raise ReleaseError("the update's system files are not right (%s): devices would take none of theirs "
+                                   "away. It was not signed. %s says how system files are listed." % (wrong, INSTRUCTIONS))
+            if listed is None:
+                say("Note: this update does not list its system files (made before 2026-12-05?): devices put them in "
+                    "place, but take none away.")
         if os.path.isfile(public_key) and read_public(public_key) != public:
             say("Note: this copy of the project has a different public key; the update itself carries yours.")
         version = str(manifest.get("version", ""))

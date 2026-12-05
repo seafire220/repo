@@ -118,10 +118,12 @@ class SystemFilesTest(unittest.TestCase):
         updater = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(updater)
         # The updater and its start-up part (whole-system updates) have places of their own.
+        how = "how system files are listed, step by step: ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md"
         self.assertEqual(set(release.SYSTEM_FILES) - {"companion-update.py", "companion-system-update"},
-                         set(updater.SYSTEM_FILES) | set(updater.STARTUP_FILES))
+                         set(updater.SYSTEM_FILES) | set(updater.STARTUP_FILES), how)
+        self.assertEqual(set(release.TVBOX_FILES), set(updater.TVBOX_FILES), how)
         for source in release.SYSTEM_FILES.values():
-            self.assertTrue(os.path.isfile(os.path.join(REPO, source)), source)
+            self.assertTrue(os.path.isfile(os.path.join(REPO, source)), "%s is gone (%s)" % (source, how))
 
     # Files in device/ and tvbox/ that go on a device but that updates do not carry, on purpose, and why. To change
     # one of these settings on devices already sold, give an update a one-off step (device/steps/, docs/32-updates.md).
@@ -364,8 +366,11 @@ class SystemFilesFollowTheVersionTest(unittest.TestCase):
             pi = f.read()
         with open(os.path.join(REPO, "tvbox", "install.sh"), encoding="utf-8") as f:
             box = f.read()
-        self.assertEqual(self.updater.SWITCHED_ON["pi"], units(pi, "enable"))
-        self.assertEqual(self.updater.SWITCHED_ON["tvbox"], (units(pi, "enable") - units(box, "disable")) | units(box, "enable"))
+        how = ("SWITCHED_ON (device/updater/companion-update.py) must name the services the card installers switch "
+               "on: ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md, step 5")
+        self.assertEqual(self.updater.SWITCHED_ON["pi"], units(pi, "enable"), how)
+        self.assertEqual(self.updater.SWITCHED_ON["tvbox"],
+                         (units(pi, "enable") - units(box, "disable")) | units(box, "enable"), how)
         self.assertIn('--system-files pi > "$STAGING/system/files.json"', pi)
         self.assertIn('--system-files tvbox > "$RELEASE/system/files.json"', box)
         out = subprocess.run([sys.executable, os.path.join(REPO, "device", "updater", "companion-update.py"),

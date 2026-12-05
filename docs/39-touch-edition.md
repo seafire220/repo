@@ -19,9 +19,12 @@ Without it, touch starts off: no controls are drawn and a finger (if the screen 
 nothing. Updates are the same for both editions (one update per kind of computer), and keep the line, which
 belongs to the device, not to the software.
 
-**The owner's switch wins, either way.** Every device's settings page has the **Touch screen** section with **Touch
-on** (*Device* tab). Until the owner uses it, touch is as the card was made; once they do, their choice is kept
-with the device's own data (which updates never touch) and wins over the line, in both directions. So a touch
+**The maker chooses, the device's owner can change it.** The maker sets touch per card by the image written to it
+(the `-touch` image or the other). After that, the device's owner (the buyer) has the last word: every device's
+settings page has the **Touch screen** section with **Touch on** (*Device* tab). Until the owner uses it, touch is
+as the card was made; once they do, their choice is kept with the device's own data (which updates never touch)
+and wins over the line, in both directions. **Reset** (which removes everything the owner added) takes the device
+back to how its card was made. So a touch
 device that lost the line, or one without a touch screen that gained it by some mistake, is put right there,
 at once, with no restart, and a touch owner can turn touch off for a while. The section also says how the card
 was made and whether a touch screen is connected (udev's word on its input devices, or what an input device

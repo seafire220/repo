@@ -25,9 +25,11 @@ sold.
 
 ## How the device keeps its system files
 
-Each version carries its own list of its system files (`system/files.json`, made by the build from the
-updater's table). Whenever the device moves to another version (an update, going back, or a failed update
-undone), it makes its system files match that version:
+Each version carries its own list of its system files (`system/files.json`). **You never write or edit that
+list:** the update build makes it from the updater's table (`SYSTEM_FILES`, `TVBOX_FILES` and `SWITCHED_ON` in
+`device/updater/companion-update.py`), so keeping the tables right (below) is all there is to do. Whenever the
+device moves to another version (an update, going back, or a failed update undone), it makes its system files
+match that version:
 - it puts that version's files in place;
 - it takes away the files the outgoing version had and this one does not, stopping and switching off a
   service first;
@@ -122,8 +124,12 @@ Touch and non-touch are not different software. The touch edition is one line in
 `COMPANION_TOUCH=on`, written when a touch card image is made.
 - Both editions take the same updates, from the same update repository.
 - Updates never change the settings file, so a touch device stays one.
-- The owner's **Touch on** switch on the settings page (every device has it) is kept with the device's data and
-  wins over that line either way, so a device whose line is wrong is put right there.
+- **The maker sets touch per card** by the image written to it: the `-touch` image or the other (or the
+  **touch** box when building an image on GitHub). Nothing is set in an update.
+- **The device's owner (the buyer) can change it later** with **Touch on** on the settings page (every device
+  has it). Their choice is kept with the device's data and wins over the card's line either way, so a device
+  whose line is wrong is put right there. **Reset** on the settings page (it removes everything the owner added)
+  takes the device back to how its card was made.
 - Something only for touch screens checks whether touch is on (`Touch.on()` in the core), as the on-screen
   controls do. There is no touch list, folder or repository.
 
@@ -169,6 +175,20 @@ grep -q '^COMPANION_EXAMPLE=' "$settings" || printf 'COMPANION_EXAMPLE=on\n' >> 
 2. **Try it on your own device.** In the release desk, choose the branch under **Build from**, then press
    **Show the file**. On the device's settings page, go to Device → Software → choose an update file. More in
    `docs/32-updates.md`, "Working on a branch".
+
+## What catches a mistake, and what you'll see
+
+A mistake with system files is caught at four points. Each one says what is wrong and names this page.
+
+| Where | When | What it catches | What happens |
+|---|---|---|---|
+| **Tests** on GitHub | every push, on any branch | a file in `device/` or `tvbox/` on no list; the build's list and the updater's disagree; a card installer leaves a file out; `SWITCHED_ON` and the installers disagree | the branch's Tests fail, saying what to add |
+| **The update build** (*Make an update*, or `release.py build`) | before anything is built | the build's list and the updater's disagree; a listed file is missing from the project; the version's list would not be trusted by devices | no update is built |
+| **Signing and publishing** (the release desk, or `release.py sign`) | before an update is signed | the update's list of system files would not be trusted by devices: a file going where system files never go, or with an odd mode; a listed file it does not carry; the updater's own services left out | nothing is signed or published |
+| **The device** | while it installs a version | a version's list it does not trust (all the above, should one get this far) | it still puts that version's files in place, but takes nothing away and switches nothing on, and its log (`journalctl -u companion-update`) names this page |
+
+The card-image check (`check-image.sh`, run by every card-image build) also checks that a new card's first
+version carries its list.
 
 ## What can't go wrong
 

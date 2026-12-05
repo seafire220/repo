@@ -71,6 +71,32 @@ class Workshop:
 TV_ADDRESS = "https://github.com/seafire220/update-repo-tv/releases/latest/download/latest.json"
 
 
+def rewritten(unsigned, out, change):
+    """An unsigned update with its payload changed by change(name, data) (None takes the file out), its description's
+    hash made to match, so that only what was changed is wrong."""
+    with tarfile.open(unsigned) as t:
+        manifest = json.loads(t.extractfile("manifest.json").read())
+        inner = io.BytesIO(t.extractfile("payload.tar.gz").read())
+    rebuilt = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="r:gz") as old, tarfile.open(fileobj=rebuilt, mode="w:gz") as new:
+        for member in old.getmembers():
+            data = old.extractfile(member).read() if member.isfile() else None
+            if member.isfile():
+                data = change(member.name, data)
+                if data is None:
+                    continue
+                member.size = len(data)
+            new.addfile(member, io.BytesIO(data) if data is not None else None)
+    payload = rebuilt.getvalue()
+    manifest["payload_sha256"] = __import__("hashlib").sha256(payload).hexdigest()
+    with tarfile.open(out, "w:") as t:
+        for name, data in (("manifest.json", json.dumps(manifest).encode()), ("payload.tar.gz", payload)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return out
+
+
 def payload_of(bundle):
     """An update's payload: {name: bytes}."""
     with tarfile.open(bundle) as t:
@@ -268,7 +294,66 @@ class SignatureTest(unittest.TestCase):
             for entry in listed["files"]:
                 self.assertIn("system/" + entry["source"], payload, "and carries each one it lists")
         self.assertEqual(set(self.shop.tool.TVBOX_FILES), set(load_installer().TVBOX_FILES),
-                         "the installer knows where each of the box's files goes")
+                         "the installer knows where each of the box's files goes (ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md)")
+
+    def test_no_update_is_built_while_the_system_files_are_not_set_up(self):
+        """The build checks the lists the instructions describe agree, and says where to read how."""
+        tool = self.shop.tool
+        out = os.path.join(self.dir.name, "not-built")
+
+        def build(kind="pi"):
+            return tool.build("2026.12.1", self.shop.stage, None, out, any_arch=True, public_key=self.shop.public,
+                              unsigned=True, kind=kind)
+        saved = dict(tool.TVBOX_FILES), dict(tool.SYSTEM_FILES)
+        try:
+            tool.TVBOX_FILES["companion-tvbox-new"] = "tvbox/bin/companion-tvbox-new"
+            with self.assertRaisesRegex(tool.ReleaseError, r"ADDING-FILES-FOR-THE-PI-OR-TV-BOX\.md.*"
+                                        r"companion-tvbox-new is in device/release\.py's TVBOX_FILES only"):
+                build("tvbox")
+            tool.TVBOX_FILES.clear()
+            tool.TVBOX_FILES.update(saved[0])
+            tool.SYSTEM_FILES["companion-core.service"] = "device/systemd/moved-away.service"
+            with self.assertRaisesRegex(tool.ReleaseError, "not in the project: device/systemd/moved-away.service"):
+                build()
+        finally:
+            tool.TVBOX_FILES.clear()
+            tool.TVBOX_FILES.update(saved[0])
+            tool.SYSTEM_FILES.clear()
+            tool.SYSTEM_FILES.update(saved[1])
+        self.assertFalse(os.path.exists(out), "nothing was built")
+        self.assertTrue(os.path.isfile(build()))
+
+    def test_an_update_whose_list_of_system_files_devices_would_not_trust_is_not_signed(self):
+        tool = self.shop.tool
+        unsigned = tool.build("2026.12.1", self.shop.stage, None, os.path.join(self.dir.name, "listed"), any_arch=True,
+                              public_key=self.shop.public, unsigned=True)
+
+        def listing(change):
+            def edit(name, data):
+                if name != "system/files.json":
+                    return data
+                listed = json.loads(data)
+                change(listed["files"])
+                return json.dumps(listed).encode()
+            return edit
+        wrong = {
+            "going where devices put none": listing(lambda files: files.append(
+                {"source": "companion-core.service", "path": "etc/x.conf", "mode": 0o644})),
+            "listed but not carried": lambda name, data: None if name == "system/companion-usb.service" else data,
+            "the updater's own services left out": listing(lambda files: files.remove(
+                next(e for e in files if e["path"].endswith("/companion-update.path")))),
+        }
+        for n, (why, change) in enumerate(wrong.items()):
+            update = rewritten(unsigned, os.path.join(self.dir.name, "wrong-%d.unsigned.update" % n), change)
+            with self.assertRaisesRegex(tool.ReleaseError, why + r".*ADDING-FILES-FOR-THE-PI-OR-TV-BOX\.md"):
+                tool.sign(update, self.shop.private, public_key=self.shop.public)
+        # One made before versions listed their system files is still signed, with a note.
+        old = rewritten(unsigned, os.path.join(self.dir.name, "old.unsigned.update"),
+                        lambda name, data: None if name == "system/files.json" else data)
+        said = io.StringIO()
+        with __import__("contextlib").redirect_stdout(said):
+            tool.sign(old, self.shop.private, public_key=self.shop.public)
+        self.assertIn("does not list its system files", said.getvalue())
 
     def test_the_owner_signs_box_updates_the_same_way(self):
         tool = self.shop.tool

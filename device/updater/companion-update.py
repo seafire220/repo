@@ -69,6 +69,9 @@ REBOOT = shlex.split(os.environ.get("COMPANION_REBOOT", "systemctl reboot"))
 UPDATE_INITRAMFS = shlex.split(os.environ.get("COMPANION_UPDATE_INITRAMFS", "update-initramfs"))
 UPDATES = os.path.join(DATA, "updates")
 SERVICES = ("companion-core", "companion-stage")
+# ADDING, MOVING OR REMOVING A SYSTEM FILE? Follow ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md: these tables, the release
+# tool's lists (device/release.py) and the card installers must agree. Each version's system/files.json is made from
+# these tables when the update is built: it is never edited by hand.
 # The system files a version may carry, and where they go.
 SYSTEM_FILES = {
     "companion-core.service": "etc/systemd/system/companion-core.service",
@@ -124,6 +127,8 @@ SYSTEM_PLACES = ("etc/systemd/system/", "etc/udev/rules.d/", "etc/polkit-1/rules
 KEPT_SERVICES = {"companion-update.service", "companion-update.path", "companion-update-boot.service",
                  "companion-core.service", "companion-stage.service"}
 SOURCE_NAME = re.compile(r"^(tvbox/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Where a maker reads how system files are listed, named in the notes this updater logs about a list.
+HOW = "how system files are listed: ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md in the project"
 UNIT_KINDS = (".service", ".path", ".timer", ".socket")
 MAX_UPDATE = 700 * 1024 * 1024
 # A whole system, as GitHub releases allow one file to be (2 GiB).
@@ -635,9 +640,9 @@ def system_files_of(release):
                 files = [entry for entry in data["files"] if _good_entry(entry)]
                 if len(files) == len(data["files"]):
                     return files, True
-                log("note: %s lists files this updater does not put in place; nothing is taken away" % listed)
+                log("note: %s lists files this updater does not put in place; nothing is taken away (%s)" % (listed, HOW))
         except (OSError, ValueError, AttributeError):
-            log("note: %s cannot be read; nothing is taken away" % listed)
+            log("note: %s cannot be read; nothing is taken away (%s)" % (listed, HOW))
     if not os.path.isdir(folder):
         return None, False
     return [entry for entry in system_files_list(device_kind())
@@ -677,7 +682,7 @@ def install_system_files(release, previous=None):
     had = {entry["path"] for entry in outgoing or []}
     have = {entry["path"] for entry in incoming or []}
     if incoming_own and outgoing_own and {p for p in had if _unit_of(p) in KEPT_SERVICES} - have:
-        log("note: this version's list leaves out the updater's own services; nothing is taken away")
+        log("note: this version's list leaves out the updater's own services; nothing is taken away (%s)" % HOW)
     elif incoming_own and outgoing_own:
         for path in sorted(had - have):
             unit = _unit_of(path)

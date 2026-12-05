@@ -1355,3 +1355,17 @@ rejected. Settled entries are not reopened without new evidence.
 - Rejected: turning touch on or off by itself from what is connected (a panel a detection misses would lose touch
   without the owner choosing; the warning gives the owner the choice instead); a second "edition" setting beside
   Touch on (one switch is clearer).
+
+## D-085 — System-file mistakes are refused where they are made, each pointing to the instructions
+
+- Date: 2026-12-05
+- Decision: the list each version carries of its system files (`system/files.json`) is never edited by hand: the
+  update build makes it from the device updater's tables. A mistake in those tables is caught at four points,
+  each naming `ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md`: the Tests on every push; the update build
+  (`release.py build` refuses when its lists and the updater's disagree, a listed file is missing, or the list
+  would not be trusted by devices); signing (`release.py sign`, as the release desk does, refuses an update
+  whose list devices would not trust: an odd place or mode, a listed file not carried, the updater's own
+  services left out); and the device, which installs such a version's files but takes none away, and logs a note
+  naming the page. The tables in the code carry a pointer to the page too.
+- Why: a version's list decides what devices take away; a wrong one should stop the person who made it, with
+  the reason and where to read how, long before it reaches a device.
