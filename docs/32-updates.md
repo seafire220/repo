@@ -434,10 +434,17 @@ device only ever sees updates made for it, not because the software differs.
 - **A new system file** (a service, a helper program, a system setting) is the one case with lists to keep:
   `SYSTEM_FILES` (both kinds) or `TVBOX_FILES` (TV boxes only) in `device/release.py`, where the device's
   updater puts it (`device/updater/companion-update.py`), and the card installer (`device/install.sh` or
-  `tvbox/install.sh`). Forget one and **Tests** fail on that branch and say what to add; move or rename a listed
-  file and the build stops before anything is published. Settings made once with a new card, which updates
-  must not overwrite, are listed in that test (`core/tests/test_device_files.py`) with the reason; to change one
-  on devices already sold, an update carries a one-off step.
+  `tvbox/install.sh`). Forget one, anywhere in `device/` or `tvbox/` (in a new folder too), and **Tests** fail on
+  that branch and say what to add; move or rename a listed file and the build stops before anything is
+  published. Settings made once with a new card, which updates must not overwrite, and the tools that never go
+  on a device, are listed in that test (`core/tests/test_device_files.py`) with the reason; to change one of
+  those settings on devices already sold, an update carries a one-off step.
+- **Only for the Pi, or different on each.** A Pi-only system file goes with both kinds today and does nothing on a
+  box (the Pi's screen-brightness rule finds no Pi screen; a box's settings turn the USB connection off); if one
+  ever must not be on a box, it gets a Pi-only list like the box's. A file that must differ is either one file
+  per kind, chosen by the build (as the update address is: `device/config/update.json` or
+  `tvbox/config/update.json`), or a box-only override of the shared one (as `tvbox.conf` changes how a box starts
+  the screen program).
 
 **Releasing one:** as above, with **Make a TV box update** in step 2 (its artifact is
 `companion-tvbox-<version>-unsigned`). `publish` then makes the release in
