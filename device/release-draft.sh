@@ -2,7 +2,8 @@
 # A card-image build's release, made when the build starts (docs/32-updates.md, "Working on a branch").
 #
 #   device/release-draft.sh start TAG TITLE          in the build's first minute: make the draft release TAG,
-#                                                     unless there is one (an error if TAG is published already)
+#                                                     unless there is one (an error if TAG is published already);
+#                                                     the step's outputs say made=true|false and its id
 #   device/release-draft.sh notes TAG FILE [always]  set its notes from FILE: over the placeholder only, unless
 #                                                     "always" (when several builds add to one release)
 #   device/release-draft.sh drop-if-empty TAG        after a failed build: take the draft away if nothing was
@@ -39,27 +40,28 @@ case "${1:-}" in
     title="$3"
     found="$(find_release "$tag")"
     if [ -n "$found" ]; then
-      read -r _ draft _ <<< "$found"
+      read -r id draft _ <<< "$found"
       if [ "$draft" != true ]; then
         echo "::error::$tag is already published: give this build a new version."
         exit 1
       fi
       echo "The draft $tag is there already (another build of this version made it); this build adds to it."
-      echo "made=false" >> "${GITHUB_OUTPUT:-/dev/null}"
+      printf 'made=false\nid=%s\n' "$id" >> "${GITHUB_OUTPUT:-/dev/null}"
       exit 0
     fi
     mine="$(gh api -X POST "repos/$repo/releases" -f tag_name="$tag" -f target_commitish="${GITHUB_SHA:?GITHUB_SHA is not set}" \
         -f name="$title" -f body="$PLACEHOLDER" -F draft=true -f make_latest=false --jq .id)"
     # Both editions of a version started at the same moment may each have made one: the first-made one stays.
+    # (GitHub's list of releases can take a moment to show a new one; this never takes away the first-made.)
     first="$(oldest_release "$tag")"
     if [ -n "$first" ] && [ "$first" != "$mine" ]; then
       gh api -X DELETE "repos/$repo/releases/$mine" >/dev/null
       echo "Another build of this version made its draft at the same moment; this build adds to that one."
-      echo "made=false" >> "${GITHUB_OUTPUT:-/dev/null}"
+      printf 'made=false\nid=%s\n' "$first" >> "${GITHUB_OUTPUT:-/dev/null}"
       exit 0
     fi
     echo "Made the draft release $tag; what this build makes goes on it when it is done."
-    echo "made=true" >> "${GITHUB_OUTPUT:-/dev/null}"
+    printf 'made=true\nid=%s\n' "$mine" >> "${GITHUB_OUTPUT:-/dev/null}"
     ;;
   notes)
     tag="$2"

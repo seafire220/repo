@@ -682,17 +682,18 @@ class ReleaseDraftTest(unittest.TestCase):
         open(self.output, "w").close()
         done = subprocess.run(["bash", os.path.join(REPO, "device", "release-draft.sh")] + list(args), env=self.env,
                               capture_output=True, text=True, timeout=60)
-        with open(self.output) as f:
-            return done.returncode, done.stdout + done.stderr, f.read()
+        with open(self.output) as f:   # the step's outputs, as {"made": ..., "id": ...}
+            return done.returncode, done.stdout + done.stderr, dict(line.split("=", 1) for line in f.read().split())
 
     def test_the_draft_is_made_at_the_start_and_found_again(self):
         code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
-        self.assertEqual((code, output.strip()), (0, "made=true"), said)
         made = self.releases()[0]
+        self.assertEqual((code, output), (0, {"made": "true", "id": str(made["id"])}), said)
         self.assertEqual((made["tag_name"], made["draft"], made["target"], made["make_latest"]),
                          ("device-image-2026.12.5", True, "abc123", "false"))
         code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
-        self.assertEqual((code, output.strip()), (0, "made=false"), "the other edition's build adds to it")
+        self.assertEqual((code, output), (0, {"made": "false", "id": str(made["id"])}),
+                         "the other edition's build adds to it")
         self.assertEqual(len(self.releases()), 1)
 
     def test_two_editions_started_together_share_one_draft(self):
@@ -702,7 +703,7 @@ class ReleaseDraftTest(unittest.TestCase):
         with open(self.state, "w") as f:
             json.dump(s, f)
         code, said, output = self.run_script("start", "device-image-2026.12.5", "Device image 2026.12.5")
-        self.assertEqual((code, output.strip()), (0, "made=false"), said)
+        self.assertEqual((code, output), (0, {"made": "false", "id": "5"}), said)
         self.assertEqual([r["id"] for r in self.releases()], [5], "the later one took its own away")
 
     def test_a_published_version_stops_the_build_at_once(self):
