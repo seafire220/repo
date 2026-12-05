@@ -141,7 +141,10 @@ your browser:
   - **Wait for me**: it waits under Builds for you to press **Publish…**.
 
   The desk does this while it is open (signing needs your computer); if you close it, it carries on when you
-  open it again. Operating-system packages are an option inside, with the card image the devices were made from
+  open it again. **What is in the update:** GitHub builds it from the project as it is on GitHub when you press
+  Build (its `main` branch, with everything pushed to it), so there is nothing to upload; the update is the whole
+  software at that moment, so a device that missed earlier updates still gets everything. The signing step shows
+  which commit it was built from. Operating-system packages are an option inside, with the card image the devices were made from
   chosen for you.
 - **Builds:** each GitHub build, step by step. **Publish…** on a built one asks only **Publish to the devices** or
   **Make a draft to try first**, then shows it being downloaded, checked, signed and released. **Show the file**
