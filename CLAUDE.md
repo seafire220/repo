@@ -1,15 +1,11 @@
 # Notes for Claude
 
-- The **Lite** tier (ESP32-P4 firmware) lives in **seafire220/repo-lite**. What both tiers share stays here:
-  Character Studio (and its exporter for Lite's puppet file), the `.char` format, the animation library
-  (`stage/motions/library.json`) and the original animation director (`stage/`). Lite keeps a copy of the files
-  it takes from here (its `shared/`, refreshed with its `tools/sync_shared.py`): when changing one of them here,
-  say so in the commit, so Lite's copy is refreshed. These include Lite's puppet format
-  (`docs/40-lite-puppet-format.md`) and its test character (`studio/fixtures/lite/`, remade by
-  `studio/lite_fixture.py` and `stage/tools/lite_frames.py`, never by hand), with the animation director's
-  recording (`director.json` there, from `stage/src/lite_trace.rs`). That recording's test fails when the director's
-  output changes: after a deliberate change, write it again (`LITE_TRACE_WRITE=1 cargo test --release lite_trace`)
-  for Lite to follow.
+- The **Lite** tier (ESP32-P4 firmware) lives entirely in **seafire220/repo-lite**, with its own version of
+  Character Studio (Character Studio Lite). Nothing of Lite's belongs here, and nothing here changes for Lite:
+  Standard's Character Studio, `.char` files, devices and card images are Standard's alone (D-089). Lite keeps a
+  pinned copy of what it takes from here (the animation library and Character Studio's picture-to-puppet steps:
+  its `shared/`) and records Standard's behaviour from a checkout of this project (its `tools/record_standard/`):
+  when changing one of those files here, say so in the commit, so Lite follows.
 
 - Before adding, moving, renaming or removing any file in `device/` or `tvbox/`, read
   `ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md` and follow it: system files reach devices already sold only if the

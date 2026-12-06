@@ -11,8 +11,8 @@ and is not tied to one AI or voice provider.
 Two tiers: **Standard** (this project) drives a rigged character on a Raspberry
 Pi or a TV box; **Lite**, the budget tier, runs a live 2D puppet with the same
 animation director on an ESP32-P4 board with a built-in touch screen, in its
-own repository, [seafire220/repo-lite](https://github.com/seafire220/repo-lite).
-Character Studio here makes characters for both.
+own repository, [seafire220/repo-lite](https://github.com/seafire220/repo-lite), with its own version of
+Character Studio. Nothing here is changed for it.
 
 **Status:** written and tested in software, including a ready-to-flash card
 image built and checked on GitHub; not yet run on real hardware. What is
@@ -145,7 +145,6 @@ software is used.
 37. [Running on a cheap Android TV box: an assessment](docs/37-android-tv-box.md), and the variant built from it: [tvbox/README.md](tvbox/README.md)
 38. [The desk device on a TV box: the Pi build's parts around a cheaper computer](docs/38-tv-box-desk-device.md)
 39. [The touch edition: touch on the screen, on the Pi and on a TV box, kept separate and optional](docs/39-touch-edition.md)
-40. [Lite's puppet file (`.lpup`): the format, and how Character Studio makes it](docs/40-lite-puppet-format.md)
 - [Decision log](docs/decision-log.md)
 
 ## Known gaps
@@ -155,5 +154,4 @@ software is used.
 - The AI service adapters follow each service's documentation and are tested against stand-ins.
 - Before selling: the questions for a lawyer in `19` and `34`, an original default character,
   signing the apps and the maker's details in the device's notice (`core/companion/notices/product.json`).
-- The Lite tier is being built: Character Studio already makes its puppet file (docs/40); the firmware is in
-  seafire220/repo-lite.
+- The Lite tier is not started.

@@ -14,8 +14,6 @@ Layout (see docs/06-architecture.md):
                                      a puppet character needs one of the two)
       clips.json + clips/*           loops per state and emotion
       sprite.json + frames/*         still frames per emotion and mouth level
-      lite.lpup                      Lite's copy of the puppet (the budget tier's; docs/40), which
-                                     Character Studio adds; this device keeps it but does not use it
     ui/               optional background and colours
     preview.png|webp
 
@@ -56,7 +54,6 @@ ALLOWED = [
     (re.compile(r"visual/live2d/expressions/[A-Za-z0-9_.\-]{1,96}\.exp3\.json"), MAX_TEXT),
     (re.compile(r"visual/live2d/textures/[A-Za-z0-9_.\-]{1,96}\.png"), 32 * 1024 * 1024),
     (re.compile(r"visual/emotions\.json"), MAX_TEXT),
-    (re.compile(r"visual/lite\.lpup"), 32 * 1024 * 1024),
     (re.compile(r"visual/vrm/model\.vrm"), vrm_format.MAX_VRM_BYTES),
     (re.compile(r"visual/clips/[A-Za-z0-9_\-]{1,64}\.(webm|mp4|webp|png)"), 32 * 1024 * 1024),
     (re.compile(r"visual/frames/[A-Za-z0-9_\-]{1,64}\.(webp|png)"), 4 * 1024 * 1024),
@@ -82,7 +79,6 @@ SECRET_PATTERNS = [
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9\-]{0,47}")
 TEXT_SUFFIXES = (".json", ".md")
 PUPPET_MAGIC = b"TRNSRTS\0"
-LITE_MAGIC = b"LPUP"
 MOC3_MAGIC = b"MOC3"
 LIVE2D_MODEL = "visual/live2d/model.model3.json"
 VRM_MODEL = "visual/vrm/model.vrm"
@@ -169,26 +165,6 @@ def _check_puppet(name, data):
         raise PackageError("%s appears to contain an API key; it was refused" % name)
     if not isinstance(header, dict) or "nodes" not in header:
         raise PackageError("%s has no puppet in it" % name)
-
-
-def _check_lite(name, data):
-    """Lite's puppet (docs/40-lite-puppet-format.md): its header, and an index that is JSON and holds no key."""
-    if not data.startswith(LITE_MAGIC) or len(data) < 16:
-        raise PackageError("%s is not a Lite puppet" % name)
-    version, index_bytes, data_bytes = (int.from_bytes(data[i:i + 4], "little") for i in (4, 8, 12))
-    if version != 1:
-        raise PackageError("%s is a Lite puppet of format %d; this device reads format 1" % (name, version))
-    if 16 + index_bytes + data_bytes != len(data):
-        raise PackageError("%s is damaged: its sizes do not add up" % name)
-    try:
-        text = data[16:16 + index_bytes].decode("utf-8")
-        index = json.loads(text)
-    except ValueError:
-        raise PackageError("%s is damaged: its index is not readable" % name)
-    if not isinstance(index, dict) or "parts" not in index:
-        raise PackageError("%s has no puppet in it" % name)
-    if contains_secret(text):
-        raise PackageError("%s appears to contain an API key; it was refused" % name)
 
 
 def _check_moc3(name, data):
@@ -306,8 +282,6 @@ def open_package(source):
             _check_puppet(name, data)
         elif name.endswith(".moc3"):
             _check_moc3(name, data)
-        elif name.endswith(".lpup"):
-            _check_lite(name, data)
         elif name.endswith(".vrm"):
             _check_vrm(name, data)
     manifest = json.loads(files["manifest.json"])

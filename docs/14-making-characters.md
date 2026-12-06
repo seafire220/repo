@@ -212,15 +212,6 @@ Works, with limits:
   sides as arms.
 - No visible neck: a plain one is added under the face.
 
-## A copy for Lite, the budget device
-
-Every package also carries Lite's copy of the character (`visual/lite.lpup`), for the budget tier's board
-(an ESP32-P4 with its own screen): the same puppet, moving the same way, stored so a small chip can draw it
-(pictures in 256 colours where that looks the same, smaller numbers for the movements). It adds about 0.2 to 1.6
-MB to the package, and the tool prints how close it is to the puppet (a few thousandths of a pixel on the test
-characters). The Raspberry Pi and TV box devices keep it but do not use it. `--no-lite` leaves it out. The
-format: [docs/40-lite-puppet-format.md](40-lite-puppet-format.md).
-
 ## A second copy in the .model3.json format (optional)
 
 Add `--live2d` to put a copy of the character in the `.model3.json` format

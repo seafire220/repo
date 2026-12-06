@@ -51,15 +51,6 @@ class MakeCharacterTest(unittest.TestCase):
         self.assertIn("preview.png", p.files)
         self.assertIn("steps", p.json("studio/report.json"))
 
-    def test_lites_copy_comes_in_the_same_package(self):
-        import lite_export
-        p = package.open_package(io.BytesIO(self.data))
-        lite = lite_export.LitePuppet(p.files["visual/lite.lpup"])
-        puppet, _ = refine.read_puppet(p.files["visual/puppet.inp"])
-        self.assertEqual(len(lite.params), len(puppet["param"]))
-        self.assertLess(self.report["lite"]["check"]["max_px"], 0.05)
-        self.assertTrue(any(s.startswith("Lite's copy made") for s in self.report["steps"]))
-
     def test_the_puppet_has_the_refined_head_and_mouth(self):
         p = package.open_package(io.BytesIO(self.data))
         puppet, _ = refine.read_puppet(p.files["visual/puppet.inp"])

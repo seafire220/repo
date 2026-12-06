@@ -1400,7 +1400,7 @@ rejected. Settled entries are not reopened without new evidence.
   description here (pre-rendered clips or sprites) is replaced by a live 2D puppet with Standard's animation
   director.
 
-## D-088 — Lite's puppet: Standard's puppet, stored for a microcontroller, in the same `.char`
+## D-088 — Lite's puppet: Standard's puppet, stored for a microcontroller, in the same `.char` (withdrawn: D-089)
 
 - Date: 2026-12-06
 - Decision: Character Studio adds Lite's copy of every character it makes, `visual/lite.lpup`
@@ -1420,3 +1420,18 @@ rejected. Settled entries are not reopened without new evidence.
   and they would make Lite's character move differently from Standard's.
 - Note: card images before this change (2026.12.5.1 and earlier) refuse a `.char` that carries the file; no
   devices have been sold with them.
+
+## D-089 — Lite kept entirely out of the main project; Character Studio Lite is its own version
+
+- Date: 2026-12-06
+- Decision: D-088 is withdrawn, and the part of D-087 that put Lite's puppet exporter in this project's Character
+  Studio with it. Standard's Character Studio makes Standard's characters only, exactly as before; Standard's
+  devices read only Standard's files, as before (the card images already made stay valid). Lite has its own
+  version, Character Studio Lite, in seafire220/repo-lite: it runs Character Studio's steps from a picture to a
+  rigged puppet unchanged (from a pinned copy of them), or takes a person's own Inochi2D puppet, and makes Lite's
+  character file from it. Everything else Lite-specific (its puppet format, its test character, and the tools that
+  record Standard's animation director and speech planner for Lite to be checked against, which run Standard's
+  code from a checkout of this project) is in repo-lite too.
+- Why: the owner's choice (2026-12-06): two versions of Character Studio, one for each tier, and the main project
+  unaffected by Lite. One character file for both tiers had made Standard's Character Studio and devices change for
+  Lite (every character carried a Lite copy, which the card images already made refused).

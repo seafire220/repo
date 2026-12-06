@@ -114,30 +114,6 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(package.slug("???"), "character")
 
 
-def lite_bytes(index=None, block=b"\0" * 16, version=1):
-    """A Lite puppet file (docs/40-lite-puppet-format.md): header, JSON index, data block."""
-    text = json.dumps(index if index is not None else {"format": 1, "parts": []}).encode()
-    text += b" " * ((-(16 + len(text))) % 16)
-    return b"LPUP" + struct.pack("<III", version, len(text), len(block)) + text + block
-
-
-class LitePackageTest(unittest.TestCase):
-    def test_a_package_carries_lites_copy_beside_the_puppet(self):
-        files = dict(good_files(), **{"visual/lite.lpup": lite_bytes()})
-        p = package.open_package(io.BytesIO(package.build(files, manifest())))
-        self.assertTrue(p.files["visual/lite.lpup"].startswith(b"LPUP"))
-
-    def test_a_damaged_or_secret_bearing_lite_copy_is_refused(self):
-        good = lite_bytes()
-        for bad, words in ((b"NOPE" + good[4:], "not a Lite puppet"), (good[:-4], "do not add up"),
-                           (lite_bytes(version=2), "format 2"), (good[:16] + b"x" + good[17:], "not readable"),
-                           (lite_bytes({"format": 1}), "no puppet"),
-                           (lite_bytes({"format": 1, "parts": [], "name": "sk-ant-" + "a" * 30}), "API key")):
-            files = dict(good_files(), **{"visual/lite.lpup": bad})
-            with self.assertRaisesRegex(package.PackageError, words):
-                package.build(files, manifest())
-
-
 def live2d_files(**changes):
     """A Live2D-format model as the studio writes it: index, model file, a texture, physics and a motion."""
     png = io.BytesIO()
