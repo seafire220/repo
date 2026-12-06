@@ -2,9 +2,10 @@ name: Tests
 
 # Every test of the device's software, on every push to any branch, so a branch is checked before it is merged
 # into main (docs/32-updates.md, "Working on a branch"): the core service's tests (the updater, the start-up
-# updater, the release tool and the release desk among them), the screen program's tests and its licence list,
-# and that every shell script parses. Make an update runs the same tests before it builds anything. A push that
-# changes only documents is not tested, and a newer push to a branch stops the older one's run.
+# updater, the release tool and the release desk among them), the screen program's tests (those that look at
+# what it draws, in a virtual display, among them) and its licence list, and that every shell script parses.
+# Make an update runs the same tests before it builds anything. A push that changes only documents is not
+# tested, and a newer push to a branch stops the older one's run.
 
 on:
   workflow_dispatch:
@@ -60,7 +61,13 @@ jobs:
             stage/target
           key: stage-tests-${{ runner.os }}-${{ hashFiles('stage/Cargo.lock') }}
 
+      - name: A virtual display and software OpenGL, for the tests that look at what it draws
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+
       - name: Test it
+        env:
+          # Here they must draw: anywhere else, a computer that cannot open the stage's window skips them.
+          STAGE_DRAWING_TESTS: required
         run: cd stage && cargo test --release
 
       - name: Its licence list matches its libraries

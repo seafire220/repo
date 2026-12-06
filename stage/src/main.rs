@@ -1054,8 +1054,6 @@ impl StageApp {
 impl App for StageApp {
 	fn resume_window(&mut self, gl: glow::Context, aux: glow::Context) {
 		let version = aux.version().clone();
-		let [r, g, b] = self.opts.background;
-		unsafe { aux.clear_color(r, g, b, 1.0) };
 		let made = match &mut self.puppet {
 			Puppet::Inox(model) => OpenglRenderer::new(gl, model).map(Renderer::Inox).map_err(|e| e.to_string()),
 			Puppet::Live2d(puppet) => Live2dRenderer::new(gl, puppet).map(|mut r| {
@@ -1262,8 +1260,6 @@ impl App for StageApp {
 				unsafe {
 					aux.clear_color(0.0, 0.0, 0.0, 1.0);
 					aux.clear(glow::COLOR_BUFFER_BIT);
-					let [r, g, b] = self.opts.background;
-					aux.clear_color(r, g, b, 1.0);
 				}
 				// Pictures that show over the dark (a night clock), if the core shows any.
 				if let Some(overlays) = &self.overlays {
@@ -1355,6 +1351,12 @@ impl App for StageApp {
 		let posed: Instant;
 		match (&mut self.puppet, renderer) {
 			(Puppet::Inox(model), Renderer::Inox(renderer)) => {
+				// The background colour is set for every frame's clear, as the other renderers do: Inox2D clears
+				// its composites' buffer to transparent black and leaves that as the clear colour.
+				unsafe {
+					let [r, g, b] = self.opts.background;
+					aux.clear_color(r, g, b, 1.0);
+				}
 				renderer.clear();
 				if let Some(b) = backdrop {
 					b.draw(aux, self.width, self.height);

@@ -161,10 +161,18 @@ parameter names, either Inochi2D style (`Mouth:: Shape`, `Eye:: Left:: Blink`,
 ## Tests
 
 ```
-cargo test --release                       # logic: 79 tests
+cargo test --release                       # logic (149 tests), and what it draws (2)
 python3 tools/visual_test.py target/release/stage PUPPET.inp out/ --gl es
 python3 tools/compare_formats.py target/release/stage UNPACKED_CHARACTER/ out.png
 ```
+
+The drawing tests (`tests/drawing.rs`) make a puppet of plain shapes in a
+composite, run the stage on it in a virtual display (`Xvfb`, with Mesa's
+software OpenGL) and check the frames it captures: the background colour
+stays behind the puppet in every frame, and a background picture fades in
+over it. Where the stage cannot open its window (not on Linux, no `Xvfb`, or
+no OpenGL for it) they say so and pass; `STAGE_DRAWING_TESTS=required` makes
+that a failure, as the tests workflow sets it.
 
 `compare_formats.py` draws a character's Inochi2D puppet and its
 Live2D-format copy (`make_character.py --live2d`) in thirteen poses and
