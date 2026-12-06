@@ -1,0 +1,85 @@
+{
+ "note": "Drawn by the Standard stage with stage/tools/lite_frames.py; do not edit.",
+ "size": [
+  240,
+  320
+ ],
+ "view": [
+  334.20000000000005,
+  525.6,
+  625.8,
+  914.4
+ ],
+ "background": "202028",
+ "margin": 0.94,
+ "by_physics": [
+  "ParamHairBack",
+  "ParamHairFront"
+ ],
+ "frames": [
+  {
+   "pose": "rest",
+   "file": "frames/00.png"
+  },
+  {
+   "pose": "turn left",
+   "file": "frames/01.png"
+  },
+  {
+   "pose": "turn right",
+   "file": "frames/02.png"
+  },
+  {
+   "pose": "nod up",
+   "file": "frames/03.png"
+  },
+  {
+   "pose": "nod down",
+   "file": "frames/04.png"
+  },
+  {
+   "pose": "tilt",
+   "file": "frames/05.png"
+  },
+  {
+   "pose": "blink",
+   "file": "frames/06.png"
+  },
+  {
+   "pose": "half blink",
+   "file": "frames/07.png"
+  },
+  {
+   "pose": "mouth open",
+   "file": "frames/08.png"
+  },
+  {
+   "pose": "smile",
+   "file": "frames/09.png"
+  },
+  {
+   "pose": "body lean",
+   "file": "frames/10.png"
+  },
+  {
+   "pose": "body turn",
+   "file": "frames/11.png"
+  },
+  {
+   "pose": "arm out",
+   "file": "frames/12.png"
+  },
+  {
+   "pose": "hair sway",
+   "file": "frames/13.png"
+  },
+  {
+   "pose": "breathe in",
+   "file": "frames/14.png"
+  },
+  {
+   "pose": "all at once",
+   "file": "frames/15.png"
+  }
+ ]
+}

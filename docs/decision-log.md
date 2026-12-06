@@ -1399,3 +1399,24 @@ rejected. Settled entries are not reopened without new evidence.
   rewrites Standard's logic rather than sharing its code; bundled here it would complicate both. Its earlier
   description here (pre-rendered clips or sprites) is replaced by a live 2D puppet with Standard's animation
   director.
+
+## D-088 — Lite's puppet: Standard's puppet, stored for a microcontroller, in the same `.char`
+
+- Date: 2026-12-06
+- Decision: Character Studio adds Lite's copy of every character it makes, `visual/lite.lpup`
+  (docs/40-lite-puppet-format.md), made by `studio/lite_export.py` from the finished Standard puppet, which is not
+  changed (`--no-lite` leaves it out). The copy keeps everything that moves the character exactly (parts, meshes,
+  movements per setting, joints, hair physics, drawing order), within a few thousandths of a pixel, and differs
+  only in storage: pictures cut to what each mesh uses, in 256 colours when that is as good as the original (40
+  dB), otherwise 16-bit colour; movements as 16-bit whole numbers with a scale; a JSON index with the arrays after
+  it, so the chip uses the file where it lies. Meshes are not thinned: the test characters' 1,900 to 4,100
+  triangles cost the chip little next to filling the pixels. What Lite does not draw (masks, blend modes, tints)
+  is refused, and the character is then made without a Lite copy. Standard devices accept and keep the file
+  (its header and index are checked like every file in a package) but do not use it.
+- Why: one character file for both tiers (L-004 in repo-lite) with nothing lost on either; the same movement
+  data, evaluated by the same rule, is what lets Lite's renderer be checked against Standard's frame by frame
+  (`studio/fixtures/lite/`, shared with Lite).
+- Rejected: thinner meshes and swapped sprites for the eyes and mouth (the handoff's idea): not needed for speed,
+  and they would make Lite's character move differently from Standard's.
+- Note: card images before this change (2026.12.5.1 and earlier) refuse a `.char` that carries the file; no
+  devices have been sold with them.

@@ -12,7 +12,9 @@ Runs the whole chain on this computer:
   5. improve head movement and mouth (refine.py);
   6. with --live2d, also convert the finished puppet into the Live2D format
      (live2d_export.py), so engines that read that format can play it;
-  7. write NAME.char: the puppet, a preview, a persona to edit, and a report
+  7. make Lite's copy of the puppet (lite_export.py), for the budget tier's
+     board, unless --no-lite; the puppet itself is not changed;
+  8. write NAME.char: the puppet, a preview, a persona to edit, and a report
      of what the character can and cannot do.
 
 Copy the .char file to the device through its web page, or on a USB stick.
@@ -21,7 +23,7 @@ Usage:
   make_character.py IMAGE --name NAME [--out FILE.char] [--author TEXT]
                     [--persona FILE.md] [--labels MASKS.npz]
                     [--see-through DIR --weights FILE] [--device auto|cpu|mps|cuda]
-                    [--keep DIR] [--live2d] [--still-arms left,right]
+                    [--keep DIR] [--live2d] [--no-lite] [--still-arms left,right]
 
 Read docs/19-live2d-format-licensing.md before distributing characters made
 with --live2d.
@@ -43,6 +45,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "core"))
 
 import partsplit  # noqa: E402
 import prepare  # noqa: E402
+import lite_export  # noqa: E402
 import live2d_export  # noqa: E402
 import refine  # noqa: E402
 from companion import package  # noqa: E402
@@ -171,6 +174,21 @@ def make(image_path, name, args, work, progress=None):
         step("Live2D-format version made: %d parts, %.1f MB, within %.1f pixels of the puppet"
              % (live2d_report["parts"], live2d_report["moc3_bytes"] / 1e6, live2d_report["check"]["max_px"]))
 
+    lite_files = {}
+    if getattr(args, "lite", True):
+        # Lite's copy: the same puppet, stored for the budget tier's board (docs/40). A character Lite cannot
+        # draw is still made, without it.
+        try:
+            lite_bytes, lite_report = lite_export.export(puppet_bytes, name=name)
+        except ValueError as error:
+            report["lite"] = {"error": str(error)}
+            step("no copy for Lite: %s" % error)
+        else:
+            lite_files["visual/lite.lpup"] = lite_bytes
+            report["lite"] = lite_report
+            step("Lite's copy made: %d parts, %.1f MB, within %.3f pixels of the puppet"
+                 % (lite_report["parts"], lite_report["bytes"] / 1e6, lite_report["check"]["max_px"]))
+
     report["warnings"] = split_report["warnings"]
     report["capabilities"] = split_report["capabilities"]
     report["layers"] = split_report["layers"]
@@ -200,6 +218,7 @@ def make(image_path, name, args, work, progress=None):
         "studio/report.json": json.dumps(report, indent=1),
     }
     files.update(live2d_files)
+    files.update(lite_files)
     return package.build(files, manifest), report
 
 
@@ -217,6 +236,8 @@ def main(argv):
     parser.add_argument("--keep", help="keep the working files (layers, rigged puppet) in this folder")
     parser.add_argument("--live2d", action="store_true",
                         help="also include a Live2D-format version (see docs/19 before distributing)")
+    parser.add_argument("--no-lite", dest="lite", action="store_false",
+                        help="leave out Lite's copy of the puppet (for the budget tier's board)")
     parser.add_argument("--still-arms", default="",
                         help="keep these arms part of the body: left, right or left,right (picture's sides)")
     args = parser.parse_args(argv[1:])

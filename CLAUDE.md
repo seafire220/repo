@@ -4,7 +4,9 @@
   Character Studio (and its exporter for Lite's puppet file), the `.char` format, the animation library
   (`stage/motions/library.json`) and the original animation director (`stage/`). Lite keeps a copy of the files
   it takes from here (its `shared/`, refreshed with its `tools/sync_shared.py`): when changing one of them here,
-  say so in the commit, so Lite's copy is refreshed.
+  say so in the commit, so Lite's copy is refreshed. These include Lite's puppet format
+  (`docs/40-lite-puppet-format.md`) and its test character (`studio/fixtures/lite/`, remade by
+  `studio/lite_fixture.py` and `stage/tools/lite_frames.py`, never by hand).
 
 - Before adding, moving, renaming or removing any file in `device/` or `tvbox/`, read
   `ADDING-FILES-FOR-THE-PI-OR-TV-BOX.md` and follow it: system files reach devices already sold only if the
