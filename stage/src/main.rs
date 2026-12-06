@@ -14,6 +14,9 @@ mod fx;
 mod live;
 mod live2d;
 mod live2d_motion;
+// The director's recording, which Lite's rewrite of it must reproduce (tests only).
+#[cfg(test)]
+mod lite_trace;
 mod mapping;
 mod motion;
 mod overlay;

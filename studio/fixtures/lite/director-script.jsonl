@@ -1,0 +1,50 @@
+# A conversation for the animation director's recording (stage/src/lite_trace.rs), which Lite must reproduce.
+# One command a line, as the core sends them, each with its time in seconds ("at").
+{"at": 0.0, "clock": 20.5}
+{"at": 0.5, "temperament": {"energy": 1.1, "expressiveness": 1.2}}
+{"at": 2.0, "poke": true}
+{"at": 3.0, "state": "listening"}
+{"at": 3.2, "heard": 0.45}
+{"at": 3.4, "heard": 0.5}
+{"at": 3.6, "heard": 0.3}
+{"at": 3.8, "heard": 0.6}
+{"at": 4.0, "heard": 0.4}
+{"at": 4.2, "heard": 0.02}
+{"at": 4.4, "heard": 0.01}
+{"at": 4.6, "heard": 0.01}
+{"at": 4.8, "heard": 0.5}
+{"at": 5.0, "heard": 0.55}
+{"at": 5.2, "heard": 0.35}
+{"at": 5.4, "heard": 0.45}
+{"at": 5.6, "heard": 0.02}
+{"at": 5.8, "heard": 0.0}
+{"at": 6.0, "heard": 0.0}
+{"at": 6.2, "heard": 0.0}
+{"at": 7.5, "state": "thinking"}
+{"at": 9.0, "state": "speaking", "emotion": "happy", "intensity": 0.8}
+{"at": 9.0, "perform": {"syllables": "aeioeaouae", "events": [[1, "nod", 0.7], [5, "brow_flash", 0.6]]}}
+{"at": 9.1, "syllable": 0, "mouth": 0.6}
+{"at": 9.3, "syllable": 1, "mouth": 0.2}
+{"at": 9.5, "syllable": 2, "mouth": 0.8}
+{"at": 9.7, "syllable": 3, "mouth": 0.3}
+{"at": 9.9, "syllable": 4, "mouth": 0.7}
+{"at": 10.1, "syllable": 5, "mouth": 0.1}
+{"at": 10.3, "syllable": 6, "mouth": 0.9}
+{"at": 10.5, "syllable": 7, "mouth": 0.4}
+{"at": 10.7, "syllable": 8, "mouth": 0.6}
+{"at": 10.9, "syllable": 9, "mouth": 0.0}
+{"at": 11.0, "gesture": "wave"}
+{"at": 11.5, "gesture": "nod"}
+{"at": 11.6, "gesture": "shake"}
+{"at": 12.0, "set": {"ParamBodyAngleZ": 5.0}, "ease": 0.4}
+{"at": 13.5, "set": {"ParamBodyAngleZ": null}}
+{"at": 14.0, "state": "idle", "mouth": 0.0}
+{"at": 14.0, "emotion": "neutral"}
+{"at": 15.0, "gestures_off": ["stretch"]}
+{"at": 30.0, "look": [0.3, -0.2]}
+{"at": 31.0, "blink": true}
+{"at": 33.0, "emotion": "sad", "intensity": 1.0}
+{"at": 36.0, "random_gestures": false}
+{"at": 38.0, "random_gestures": true}
+{"at": 40.0, "set": {"ParamEyeLOpen": 0.3, "ParamMouthForm": -0.5}, "ease": 0.0}
+{"at": 42.0, "clear": true, "ease": 0.5}
