@@ -1385,3 +1385,17 @@ rejected. Settled entries are not reopened without new evidence.
   The name rule keeps a mistaken list from ever replacing or taking away one of the operating system's own files.
 - Rejected: any folder at all (a list could then name, and later take away, a file the system needs); files that
   change something the system already has (a line in its settings): those stay one-off steps.
+
+## D-087 — Lite in its own repository (seafire220/repo-lite); what both tiers share stays here
+
+- Date: 2026-12-06
+- Decision: the Lite tier, firmware for an ESP32-P4 board with a built-in 7-inch touch screen (the owner's
+  research handoff of 2026-11-28), lives in seafire220/repo-lite, with its own decisions (L-001 and up). What both
+  tiers share stays here: Character Studio, which will also make Lite's puppet file (`visual/lite.lpup`, an extra,
+  lighter copy in the same `.char`; the Standard puppet unchanged), the `.char` format, the animation library and
+  the original animation director, the update signing setup and the release desk. Lite keeps a copy of the files
+  it takes from here, pinned to a commit and checked on every push.
+- Why: Lite is C++ firmware for a microcontroller with its own tools, tests, outputs and update channel, and
+  rewrites Standard's logic rather than sharing its code; bundled here it would complicate both. Its earlier
+  description here (pre-rendered clips or sprites) is replaced by a live 2D puppet with Standard's animation
+  director.

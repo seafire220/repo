@@ -8,8 +8,11 @@ commodity hardware (a Raspberry Pi with a small screen) and original
 software, uses the owner's own AI service keys or a free on-device voice,
 and is not tied to one AI or voice provider.
 
-Two tiers: **Lite** plays pre-rendered 2D animation; **Standard** drives a
-rigged character. Standard is being built first.
+Two tiers: **Standard** (this project) drives a rigged character on a Raspberry
+Pi or a TV box; **Lite**, the budget tier, runs a live 2D puppet with the same
+animation director on an ESP32-P4 board with a built-in touch screen, in its
+own repository, [seafire220/repo-lite](https://github.com/seafire220/repo-lite).
+Character Studio here makes characters for both.
 
 **Status:** written and tested in software, including a ready-to-flash card
 image built and checked on GitHub; not yet run on real hardware. What is
