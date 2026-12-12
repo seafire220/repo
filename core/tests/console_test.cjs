@@ -8,7 +8,15 @@ const check = (name, ok) => { checks.push([name, ok]); console.log((ok ? "PASS "
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  // (The browser logs each 401 answer. Once the checks ask for some, its line for them is not a script error.)
+  let asking401 = false;
+  const line401 = "Failed to load resource: the server responded with a status of 401 (Unauthorized)";
+  page.on("console", (m) => { if (m.type() === "error" && !(asking401 && m.text() === line401)) errors.push(m.text()); });
+  // The page is still once no request to the device is under way (the live events' stream aside) for half a second.
+  const going = new Set();
+  page.on("request", (q) => { if (q.url().includes("/api/") && !q.url().endsWith("/api/events")) going.add(q); });
+  for (const done of ["requestfinished", "requestfailed"]) page.on(done, (q) => going.delete(q));
+  const still = async () => { for (let quiet = 0; quiet < 5; quiet = going.size ? 0 : quiet + 1) await page.waitForTimeout(100); };
   await page.goto(url);
   await page.waitForSelector("#login:not([hidden])");
   check("first visit asks to set a password", (await page.textContent("#login-title")) === "Set a password");
@@ -51,6 +59,41 @@ const check = (name, ok) => { checks.push([name, ok]); console.log((ok ? "PASS "
   await page.click("#btn-rec-end");
   await page.waitForSelector("#rec-box", { state: "hidden" });
   check("and stops it when asked", true);
+  // A wrong password typed on the page is said there: the device answers 401 for it, but the login has not ended.
+  asking401 = true;
+  await page.click("#tabs button[data-tab=device]");
+  const staysOnPage = async () => await page.isHidden("#login") && await page.isVisible("#device");
+  await page.check("#dev-family");
+  await page.click("#btn-save-device");
+  await page.waitForFunction(() => document.querySelector("#device-msg").textContent === "Saved.");
+  await page.uncheck("#dev-family");
+  await page.fill("#dev-family-pw", "not the password");
+  await page.click("#btn-save-device");
+  await page.waitForFunction(() => document.querySelector("#device-msg").textContent !== "Saved.");
+  check("family-safe off with a wrong password says so, and the page stays",
+    (await page.textContent("#device-msg")) === "the password is wrong" && await staysOnPage());
+  await page.fill("#pw-old", "not the password");
+  await page.fill("#pw-new", "another good password");
+  await page.click("#pw-form button");
+  await page.waitForFunction(() => document.querySelector("#pw-msg").textContent !== "");
+  check("changing the password with a wrong current one says so, and the page stays",
+    (await page.textContent("#pw-msg")) === "the current password is wrong" && await staysOnPage());
+  page.once("dialog", (d) => d.accept());
+  await page.fill("#reset-password", "not the password");     // (RESET not typed: nothing could be reset)
+  await page.click("#reset-form button");
+  await page.waitForFunction(() => document.querySelector("#reset-msg").textContent !== "");
+  check("a reset with a wrong password says so, and the page stays",
+    (await page.textContent("#reset-msg")) === "the password is wrong" && await staysOnPage());
+  // A login that has really ended still brings the login back.
+  await still();
+  await page.context().clearCookies();
+  await page.click("#tabs button[data-tab=device]");
+  await page.waitForSelector("#login:not([hidden])");
+  check("an ended login brings the login back", (await page.textContent("#login-title")) === "Log in");
+  await page.fill("#login-password", "a good password");
+  await page.click("#login-form button");
+  await page.waitForSelector("#home:not([hidden])");
+  await still();                                // (what the page loads on logging in, before the login ends again)
   await page.click("#tabs button[data-tab=device]");
   await page.click("#btn-logout");
   await page.waitForSelector("#login:not([hidden])");

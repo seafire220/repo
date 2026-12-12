@@ -48,9 +48,11 @@ async function api(method, path, body, raw) {
   if (raw !== undefined) { opts.body = raw; }
   else if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const r = await fetch(path, opts);
-  if (r.status === 401 && path !== "/api/login") { showLogin(false); throw new Error("please log in"); }
   const type = r.headers.get("Content-Type") || "";
   const data = type.includes("json") ? await r.json() : await r.text();
+  // Only the device's "please log in" means the login has ended. A wrong password typed on the page (to turn
+  // family-safe off, change the password or reset) is a 401 too: it is said like any other error.
+  if (r.status === 401 && path !== "/api/login" && data === "please log in") { showLogin(false); throw new Error("please log in"); }
   if (!r.ok) throw new Error(typeof data === "string" ? data : JSON.stringify(data));
   return data;
 }
@@ -2071,9 +2073,9 @@ function sendUpdateFile(file, onProgress) {
     xhr.upload.onload = () => onProgress(1);
     xhr.onerror = () => reject(new Error("the file could not be sent (is the device still reachable?)"));
     xhr.onload = () => {
-      if (xhr.status === 401) { showLogin(false); reject(new Error("please log in")); return; }
       let data = xhr.responseText;
       try { data = JSON.parse(xhr.responseText); } catch (err) { /* plain text */ }
+      if (xhr.status === 401 && data === "please log in") { showLogin(false); reject(new Error("please log in")); return; }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
       else reject(new Error(typeof data === "string" ? data : JSON.stringify(data)));
     };
